@@ -661,6 +661,11 @@ bool loadparam_load_files_is_finished(void) {
 }
 
 
+uint8_t loadparam_load_files_current(void) {
+	return (uint8_t) this->current_file;
+}
+
+
 /// @brief: Task body for loadparam_load_files_async(). The files are loaded as
 /// one load, exactly as 'uvcan --loadparam <file1> <file2> ...' loads them (see
 /// loadparam_run_files): a query is asked once for all of the files, and the
@@ -713,6 +718,8 @@ void loadparam_load_files_async(const char **files, uint8_t count) {
 	}
 	async_file_count = count;
 	load_cancelled = false;
+	// the UI reads the file being loaded from the moment this returns
+	this->current_file = 0;
 	// mark in-progress before the task starts so a caller can poll immediately
 	async_files_finished = false;
 	uv_rtos_task_create(&loadparam_files_task, "loadfiles_task",

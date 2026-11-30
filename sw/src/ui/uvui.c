@@ -67,6 +67,9 @@
 #define LOG_LINE_H				26
 // Height of the command-line input shown at the bottom of the expanded log view.
 #define LOG_INPUT_H				34
+// How long an interactive prompt may wait behind the collapsed log before the
+// log opens again by itself to show it.
+#define LOG_PROMPT_REOPEN_MS	3000
 // Horizontal margin for the log widgets.
 #define MARGIN_X				8
 
@@ -290,6 +293,12 @@ static void log_collapse(void) {
 		this->log_animating = true;
 		// the Close button and command line have no place in the minimized frame
 		uv_uiobject_set_visible(&this->log_close, false);
+		// A button clears its "clicked" state only when it is stepped, which a
+		// hidden one is not: the click that closed the log would still read as a
+		// click on the next expand. An expand made after the display step - an
+		// interactive prompt asking for an answer - would then be collapsed again
+		// in the same cycle, and the log never opened for the user's next prompt.
+		this->log_close.state = UIBUTTON_UP;
 		uv_uiobject_set_visible(&this->log_input, false);
 		uv_uitransition_reverseplay(&this->log_trans);
 	}
@@ -463,6 +472,9 @@ void uvui_exec(void) {
 	// previous one was answered leaves no gap to see, so both would be missed. Only
 	// on a new prompt, so the user can still collapse the view back while one waits.
 	unsigned long prev_prompts = uv_stdin_get_prompt_count();
+	// whether a waiting prompt is hidden behind the collapsed log, and since when
+	bool prompt_hidden = false;
+	uint32_t prompt_hidden_tick = 0;
 
 	while (true) {
 		uv_uidisplay_step(&this->display, STEP_MS);
@@ -477,6 +489,27 @@ void uvui_exec(void) {
 		if (prompts_now != prev_prompts) {
 			prev_prompts = prompts_now;
 			log_expand();
+		}
+		// A prompt still waiting behind a collapsed log - the user closed it to
+		// look at the tab or to press Stop - opens it again after a while: the
+		// minimized strip shows only the last line of the question, so the load
+		// would otherwise just sit there with nothing telling that it waits for
+		// an answer.
+		if (uv_stdin_is_waiting() && !this->log_expanded &&
+				!this->log_animating) {
+			if (!prompt_hidden) {
+				prompt_hidden = true;
+				prompt_hidden_tick = uv_rtos_get_tick_count();
+			}
+			else if (((uv_rtos_get_tick_count() - prompt_hidden_tick) *
+					UV_RTOS_TICK_PERIOD_MS) >= LOG_PROMPT_REOPEN_MS) {
+				log_expand();
+			}
+			else {
+			}
+		}
+		else {
+			prompt_hidden = false;
 		}
 
 		// the joystick driver starts with a configuration a system file brought

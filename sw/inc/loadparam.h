@@ -229,6 +229,12 @@ void loadparam_load_files_async(const char **files, uint8_t count);
 bool loadparam_load_files_is_finished(void);
 
 
+/// @brief: The index of the file a running loadparam_load_files_async() load is
+/// working on, among the files it was given. Equals the file count once every
+/// file has been gone through. Safe to call from the UI thread.
+uint8_t loadparam_load_files_current(void);
+
+
 /// @brief: Stops a running loadparam_load_files_async() load: nothing more is
 /// written to the devices, a prompt waiting for an answer is answered, and the
 /// devices written so far are left as they are - not stored or reset - apart

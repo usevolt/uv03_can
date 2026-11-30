@@ -282,6 +282,10 @@ int main(int argc, char *argv[]) {
 	// previous run that crashed or was killed
 	system_init_tmp_cleanup();
 
+	// the "Add parameter files" chooser opens in the directory uvcan was started
+	// in; remembered before anything changes the working directory
+	system_save_start_dir();
+
 	// kill any device simulators we launch (and remove their temp dirs) on exit
 	simrun_init();
 

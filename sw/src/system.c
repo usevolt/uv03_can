@@ -26,6 +26,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <unistd.h>
 #include "parser.h"
 #include "ui/uv_uifileedit.h"
 #include "commands.h"
@@ -96,6 +97,37 @@ static void sysfile_track_tmpdir(const char *dir) {
 		sysfile_tmpdirs[sysfile_tmpdir_count][1023] = '\0';
 		sysfile_tmpdir_count++;
 	}
+}
+
+
+// the working directory uvcan was started in
+static char start_dir[1024];
+// the path the file dialogs were last pointed at with system_set_dialog_dir()
+static char dialog_dir[1024];
+
+
+void system_save_start_dir(void) {
+	if (getcwd(start_dir, sizeof(start_dir)) == NULL) {
+		start_dir[0] = '\0';
+	}
+	else {
+	}
+}
+
+
+const char *system_get_start_dir(void) {
+	return start_dir;
+}
+
+
+void system_set_dialog_dir(const char *path) {
+	snprintf(dialog_dir, sizeof(dialog_dir), "%s", (path != NULL) ? path : "");
+	uv_uifiledialog_set_default_dir(path);
+}
+
+
+const char *system_get_dialog_dir(void) {
+	return dialog_dir;
 }
 
 
@@ -293,7 +325,7 @@ bool system_set_file(system_st *this, const char *filepath) {
 		// files, so the UI's file dialogs should start there. It is the only hint
 		// available when uvcan was started by double-clicking the .uvsys file: the
 		// file manager runs it with a working directory of its own choosing.
-		uv_uifiledialog_set_default_dir(filepath);
+		system_set_dialog_dir(filepath);
 	}
 	else if (extracted) {
 		// nothing usable was loaded: drop the just-created extraction
@@ -967,7 +999,7 @@ bool cmd_device(const char *arg) {
 	}
 	else if (system_add_device(&dev.system, path, nodeid)) {
 		// as with --sys, start the UI's file dialogs next to the given file
-		uv_uifiledialog_set_default_dir(path);
+		system_set_dialog_dir(path);
 		// a node id given after this device (with -n / --forcenodeid) belongs to it
 		dev.system.last_cmdline_dev = dev.system.dev_count;
 		if (nodeid != 0) {

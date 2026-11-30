@@ -51,6 +51,11 @@
 // A row of the parameter file list, and the gap between two rows
 #define PARAM_ROW_H		BUTTON_H
 #define PARAM_ROW_GAP	4
+// How long two rows of the parameter file list take to change places when a
+// file is moved up or down, and the interval settingstab_step() is called at
+// (once per UI step)
+#define PARAM_SWAP_MS		250
+#define PARAM_SWAP_STEP_MS	20
 
 
 // Selectable file types for the "Add parameter files" chooser. Parameter files
@@ -125,6 +130,23 @@ static uint8_t param_file_count;
 static bool params_loading;
 // True once the load's "Stop" was clicked, until the load has ended
 static bool params_stopping;
+// the file of the running load the log's title names, so the title is only
+// rewritten when the load moves on to the next file
+static uint8_t params_title_file;
+
+// The two rows of the parameter file list that are changing places: *swap_row*
+// and the one under it. The list is rebuilt with them already in their new
+// places, and swap_offset then runs from a row's pitch down to 0, drawing both
+// rows that much away from where they belong - each starting where the other
+// one was.
+static uv_uiscalartransition_st swap_trans;
+static int16_t swap_offset;
+static uint8_t swap_row;
+static bool swap_animating;
+// The row the moved file lands on. params_build_list() adds it to the list
+// last so that it is drawn over the row it changes places with: the file the
+// user moved slides in front, which is what shows which way it went.
+static uint8_t swap_moved_row = UINT8_MAX;
 
 
 // Whether the widgets above are part of the display right now. The main tab
@@ -492,6 +514,9 @@ static void params_refresh_buttons(void) {
 // down arrows moving the file in the load order and a button removing it
 static void params_build_list(void) {
 	const uv_uistyle_st *style = &uv_uistyles[0];
+	// the rows are laid out in their places anew: a swap still being drawn
+	// would move rows of a list which no longer has them where it left them
+	swap_animating = false;
 	uv_uiwindow_clear(&content.params_list);
 	int16_t w = uv_uibb(&content.params_list)->width;
 	int16_t h = uv_uibb(&content.params_list)->height;
@@ -519,7 +544,15 @@ static void params_build_list(void) {
 		int16_t up_x = down_x - PARAM_ROW_GAP - arrow_w;
 		int16_t name_w = up_x - PARAM_ROW_GAP - MARGIN;
 
-		for (uint8_t i = 0; i < param_file_count; i++) {
+		for (uint8_t k = 0; k < param_file_count; k++) {
+			// the rows in order, except a file being moved, which comes last
+			uint8_t i = k;
+			if (swap_moved_row < param_file_count) {
+				i = (k == (param_file_count - 1)) ? swap_moved_row :
+						((k < swap_moved_row) ? k : (k + 1));
+			}
+			else {
+			}
 			int16_t row_y = i * (PARAM_ROW_H + PARAM_ROW_GAP);
 			uv_uilabel_init(&content.param_labels[i], style->font,
 					ALIGN_CENTER_LEFT, style->text_color,
@@ -555,6 +588,8 @@ static void params_build_list(void) {
 		uv_uiwindow_set_contentbb(&content.params_list, w,
 				(rows_h > h) ? rows_h : h);
 	}
+	// only the build params_swap() makes puts a row on top
+	swap_moved_row = UINT8_MAX;
 	uv_ui_refresh(&content.params_list);
 }
 
@@ -581,9 +616,94 @@ static void params_list_wheel_step(void) {
 }
 
 
+// Places the widgets of the parameter file list's row *i* at *y*
+static void params_row_set_y(uint8_t i, int16_t y) {
+	uv_uibb(&content.param_labels[i])->y = y;
+	uv_uibb(&content.param_up_btns[i])->y = y;
+	uv_uibb(&content.param_down_btns[i])->y = y;
+	uv_uibb(&content.param_remove_btns[i])->y = y;
+}
+
+
+// Swaps the files on rows *i* and *i* + 1 and starts the animation which
+// shows the two rows changing places. *up* tells which of the two files the
+// user moved: the lower one up (true), or the upper one down (false). That one
+// slides over the other, its name in the accent colour and the other's dimmed.
+static void params_swap(uint8_t i, bool up) {
+	char tmp[LOADPARAM_FILE_LEN];
+	strcpy(tmp, param_files[i]);
+	strcpy(param_files[i], param_files[i + 1]);
+	strcpy(param_files[i + 1], tmp);
+	uint8_t moved = up ? i : (i + 1);
+	swap_moved_row = moved;
+	params_build_list();
+	uv_uilabel_set_color(&content.param_labels[moved], uv_uistyles[0].fg_c);
+	// the names have no background, so the two cross each other: the one
+	// pushed aside is dimmed to leave the moved one readable
+	uv_uilabel_set_color(&content.param_labels[up ? (i + 1) : i],
+			uv_uic_brighten(uv_uistyles[0].text_color, -100));
+
+	int16_t pitch = PARAM_ROW_H + PARAM_ROW_GAP;
+	swap_row = i;
+	swap_offset = pitch;
+	uv_uiscalartransition_init(&swap_trans, UITRANSITION_EASING_INOUT_QUAD,
+			PARAM_SWAP_MS, pitch, 0, &swap_offset);
+	uv_uitransition_play(&swap_trans);
+	swap_animating = true;
+	// draw the first frame from the old places, not the new ones
+	params_row_set_y(i, i * pitch + swap_offset);
+	params_row_set_y(i + 1, (i + 1) * pitch - swap_offset);
+}
+
+
+// Runs the row swap animation started by params_swap()
+static void params_swap_step(void) {
+	if (swap_animating) {
+		int16_t pitch = PARAM_ROW_H + PARAM_ROW_GAP;
+		uv_uitransition_step(&swap_trans, &content.params_list,
+				PARAM_SWAP_STEP_MS);
+		if (!uv_uitransition_is_playing(&swap_trans)) {
+			swap_offset = 0;
+			swap_animating = false;
+			// the moved file's name back to the colour of the others
+			uv_uilabel_set_color(&content.param_labels[swap_row],
+					uv_uistyles[0].text_color);
+			uv_uilabel_set_color(&content.param_labels[swap_row + 1],
+					uv_uistyles[0].text_color);
+		}
+		else {
+		}
+		params_row_set_y(swap_row, swap_row * pitch + swap_offset);
+		params_row_set_y(swap_row + 1, (swap_row + 1) * pitch - swap_offset);
+		uv_ui_refresh(&content.params_list);
+	}
+	else {
+	}
+}
+
+
+// Names the file the running parameter load is working on in the log's title,
+// e.g. "Loading parameter file 2/5: valves.yml", so the log shows which file
+// the lines being written and the questions being asked belong to
+static void params_title_step(void) {
+	uint8_t i = loadparam_load_files_current();
+	if ((i != params_title_file) && (i < param_file_count)) {
+		params_title_file = i;
+		char title[128];
+		snprintf(title, sizeof(title), "Loading parameter file %u/%u: %s",
+				(unsigned int) (i + 1), (unsigned int) param_file_count,
+				path_basename(param_files[i]));
+		uvui_set_log_title(title);
+	}
+	else {
+	}
+}
+
+
 // Polls the "Load parameters" panel's buttons while the tab is shown
 static void params_step(void) {
 	bool rebuild = false;
+	params_swap_step();
 	if (params_loading) {
 		// only "Stop" is clickable while the load runs
 		if (!params_stopping && uv_uibutton_clicked(&content.params_load_btn)) {
@@ -595,9 +715,16 @@ static void params_step(void) {
 	else if (uv_uibutton_clicked(&content.params_add_btn)) {
 		// static: room for every file the list can hold, too much for the stack
 		static char picked[LOADPARAM_FILES_MAX * LOADPARAM_FILE_LEN];
-		if (uv_uifiledialog_exec_multi("Add parameter files", PARAM_FILE_FILTERS,
+		// parameter files are kept apart from the system's packages, so this
+		// chooser opens in the directory uvcan was started in rather than next
+		// to the loaded .uvsys / .uvdev, where the other dialogs open
+		uv_uifiledialog_set_default_dir(system_get_start_dir());
+		bool ok = uv_uifiledialog_exec_multi("Add parameter files",
+				PARAM_FILE_FILTERS,
 				sizeof(PARAM_FILE_FILTERS) / sizeof(PARAM_FILE_FILTERS[0]),
-				picked, sizeof(picked))) {
+				picked, sizeof(picked));
+		uv_uifiledialog_set_default_dir(system_get_dialog_dir());
+		if (ok) {
 			params_add(picked);
 			rebuild = true;
 		}
@@ -607,27 +734,27 @@ static void params_step(void) {
 		for (uint8_t i = 0; i < param_file_count; i++) {
 			files[i] = param_files[i];
 		}
-		uvui_set_log_title("Loading parameter files...");
+		// the log's title names each file as the load reaches it
+		params_title_file = UINT8_MAX;
 		loadparam_load_files_async(files, param_file_count);
+		params_title_step();
 		params_loading = true;
 		rebuild = true;
 	}
 	else {
-		for (uint8_t i = 0; (i < param_file_count) && !rebuild; i++) {
+		// the arrows move a file in the load order; the swap draws the two rows
+		// changing places, so it rebuilds the list itself
+		bool swapped = false;
+		for (uint8_t i = 0; (i < param_file_count) && !rebuild && !swapped;
+				i++) {
 			if (uv_uibutton_clicked(&content.param_up_btns[i]) && (i > 0)) {
-				char tmp[LOADPARAM_FILE_LEN];
-				strcpy(tmp, param_files[i - 1]);
-				strcpy(param_files[i - 1], param_files[i]);
-				strcpy(param_files[i], tmp);
-				rebuild = true;
+				params_swap(i - 1, true);
+				swapped = true;
 			}
 			else if (uv_uibutton_clicked(&content.param_down_btns[i]) &&
 					(i < (param_file_count - 1))) {
-				char tmp[LOADPARAM_FILE_LEN];
-				strcpy(tmp, param_files[i + 1]);
-				strcpy(param_files[i + 1], param_files[i]);
-				strcpy(param_files[i], tmp);
-				rebuild = true;
+				params_swap(i, false);
+				swapped = true;
 			}
 			else if (uv_uibutton_clicked(&content.param_remove_btns[i])) {
 				memmove(param_files[i], param_files[i + 1],
@@ -1140,6 +1267,12 @@ void settingstab_step(void) {
 		}
 		else {
 		}
+	}
+	else {
+	}
+
+	if (params_loading) {
+		params_title_step();
 	}
 	else {
 	}

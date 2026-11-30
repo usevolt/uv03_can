@@ -255,6 +255,22 @@ void system_reset(system_st *this);
 /// killed (which bypass the atexit handler).
 void system_init_tmp_cleanup(void);
 
+/// @brief: Remembers the working directory uvcan was started in. Call once at
+/// startup, before anything changes the working directory.
+void system_save_start_dir(void);
+
+/// @brief: The working directory uvcan was started in (see
+/// system_save_start_dir()); an empty string if it could not be read.
+const char *system_get_start_dir(void);
+
+/// @brief: Sets the directory the UI's file dialogs open in, as
+/// uv_uifiledialog_set_default_dir() does, and remembers it so that a dialog
+/// which opens somewhere else can put it back with system_get_dialog_dir().
+void system_set_dialog_dir(const char *path);
+
+/// @brief: The path last given to system_set_dialog_dir(), empty when none.
+const char *system_get_dialog_dir(void);
+
 /// @brief: Removes every temporary directory created during this run.
 /// Same work as the registered atexit handler, but callable directly from a
 /// signal handler (the HAL's SIGINT handler _exit()s and so skips atexit).
