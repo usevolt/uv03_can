@@ -1913,12 +1913,30 @@ uv_errors_e db_check_can_if_version(db_st *db, uint16_t file_version,
 						"\nPress ENTER to continue, enter path to database JSON file\n"
 						"to load it and show revision notes, or type 'skip' to skip this device%s\n\n",
 						skipall_str);
-				// FreeRTOS POSIX port uses signals for context switching.
-				// Without disabling interrupts, readline gets interrupted by
-				// these signals and returns empty, causing default answer.
-				portDISABLE_INTERRUPTS();
-				char *line = readline("> ");
-				portENABLE_INTERRUPTS();
+				char *line = NULL;
+				if (uv_stdin_is_piped()) {
+					// The GUI answers through its log command line, which feeds
+					// uv_stdin. readline() must not be used there: it reads the
+					// terminal rather than the pipe, the prompt would not count
+					// as one so the log would not open for it, and the scheduler
+					// is stopped around it (below), which freezes the whole UI
+					// until something is typed into the terminal uvcan was
+					// started from - if there even is one.
+					char str[PATH_MAX] = {};
+					uv_stdin_getline(str, sizeof(str) - 1);
+					// the answer without its line break, in a buffer of its own
+					// like readline() returns it
+					str[strcspn(str, "\r\n")] = '\0';
+					line = strdup(str);
+				}
+				else {
+					// FreeRTOS POSIX port uses signals for context switching.
+					// Without disabling interrupts, readline gets interrupted by
+					// these signals and returns empty, causing default answer.
+					portDISABLE_INTERRUPTS();
+					line = readline("> ");
+					portENABLE_INTERRUPTS();
+				}
 				if (line == NULL || strlen(line) == 0) {
 					// user pressed ENTER or Ctrl+D, continue
 					printf("User selected: continue\n");

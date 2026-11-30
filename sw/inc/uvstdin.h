@@ -55,6 +55,11 @@ int uv_stdin_getchar(void);
 void uv_stdin_use_pipe(void);
 
 
+/// @brief: Returns true when stdin is the internal pipe of uv_stdin_use_pipe(),
+/// i.e. the GUI answers the prompts and there is no terminal to type into.
+bool uv_stdin_is_piped(void);
+
+
 /// @brief: Feeds *line* to stdin (as if typed at the command line), for the next
 /// stdin read to consume. A trailing newline is appended when missing. No-op when
 /// the pipe is not installed (uv_stdin_use_pipe() was not called). Safe to call

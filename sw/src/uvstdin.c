@@ -140,6 +140,11 @@ void uv_stdin_use_pipe(void) {
 }
 
 
+bool uv_stdin_is_piped(void) {
+	return (feed_fd >= 0);
+}
+
+
 void uv_stdin_feed(const char *line) {
 	if ((feed_fd < 0) || (line == NULL)) {
 		return;
