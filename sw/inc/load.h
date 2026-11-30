@@ -111,16 +111,20 @@ bool load_flash_device(device_st *device, bool wfr);
 
 
 /// @brief: Same as load_flash_device(), but flashes *device*'s firmware to the
-/// explicit *nodeid* instead of the device's own node id.
-bool load_flash_device_to_node(device_st *device, uint8_t nodeid, bool wfr);
+/// explicit *nodeid* instead of the device's own node id. *block_transfer*
+/// selects SDO block transfer (true) or segmented transfer (false).
+bool load_flash_device_to_node(device_st *device, uint8_t nodeid, bool wfr,
+		bool block_transfer);
 
 
 /// @brief: Flashes the FIRMWARE binary from an explicit .uvdev package at
 /// *uvdev_path* to *nodeid*, without needing a configured device. Used by the UI
 /// to flash a device that has no configuration file assigned: the user picks the
 /// package and takes responsibility for its suitability. Starts an asynchronous
-/// flash task; returns true if the flash was started.
-bool load_flash_uvdev_to_node(const char *uvdev_path, uint8_t nodeid, bool wfr);
+/// flash task; returns true if the flash was started. *block_transfer* selects
+/// SDO block transfer (true) or segmented transfer (false).
+bool load_flash_uvdev_to_node(const char *uvdev_path, uint8_t nodeid, bool wfr,
+		bool block_transfer);
 
 
 /// @brief: Single entry point for flashing firmware from a file path. The load

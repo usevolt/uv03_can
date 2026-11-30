@@ -1299,4 +1299,63 @@ static void tabwindow_touch(void *me, uv_touch_st *touch) {
 }
 
 
+
+uint16_t uvui_wrap_text(const char *src, ui_font_st *font, int16_t width,
+		char *dst, uint16_t dst_len) {
+	uint16_t lines = 1;
+	uint16_t len = 0;
+	// where the line being filled starts in *dst*
+	uint16_t line_start = 0;
+	uint16_t i = 0;
+
+	dst[0] = '\0';
+	while ((src[i] != '\0') && ((len + 1) < dst_len)) {
+		if (src[i] == '\n') {
+			// a line break of the source text starts a new line as it is
+			dst[len] = '\n';
+			len++;
+			i++;
+			line_start = len;
+			lines++;
+		}
+		else if ((src[i] == ' ') || (src[i] == '\t')) {
+			// a run of blanks between two words becomes the single space written
+			// below, or the line break that replaces it
+			i++;
+		}
+		else {
+			// the word, and the space joining it to what is already on the line
+			uint16_t word_start = len;
+			if ((len > line_start) && ((len + 1) < dst_len)) {
+				dst[len] = ' ';
+				len++;
+			}
+			else {
+			}
+			while ((src[i] != '\0') && (src[i] != ' ') && (src[i] != '\t') &&
+					(src[i] != '\n') && ((len + 1) < dst_len)) {
+				dst[len] = src[i];
+				len++;
+				i++;
+			}
+			dst[len] = '\0';
+			// measured only once the whole word is there: a word that no longer
+			// fits moves down as a whole, and the space in front of it is what
+			// becomes the break
+			if ((word_start > line_start) &&
+					(uv_ui_get_string_width(&dst[line_start], font) > width)) {
+				dst[word_start] = '\n';
+				line_start = word_start + 1;
+				lines++;
+			}
+			else {
+			}
+		}
+	}
+	dst[len] = '\0';
+
+	return lines;
+}
+
+
 #endif

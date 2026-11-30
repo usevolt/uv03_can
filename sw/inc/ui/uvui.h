@@ -67,6 +67,18 @@ uv_uimedia_st *uvui_get_remove_media(void);
 /// the log view's own command line while it covers them.
 bool uvui_log_is_expanded(void);
 
+
+/// @brief: Breaks *src* into lines that fit *width* pixels, writing them into
+/// *dst* separated by newlines, which a label draws as lines of its own. The
+/// line breaks already in *src* are kept, so paragraphs stay apart.
+///
+/// Words are kept whole; one that is wider than the column all by itself is left
+/// to overflow rather than cut in half.
+///
+/// @return: the number of lines written.
+uint16_t uvui_wrap_text(const char *src, ui_font_st *font, int16_t width,
+		char *dst, uint16_t dst_len);
+
 #endif
 
 #endif /* UI_UVUI_H_ */

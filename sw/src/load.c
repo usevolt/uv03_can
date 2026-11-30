@@ -132,7 +132,8 @@ void loadbin(char *filepath, uint8_t nodeid, bool wfr, bool uv, bool block_trans
 }
 
 
-bool load_flash_uvdev_to_node(const char *uvdev_path, uint8_t nodeid, bool wfr) {
+bool load_flash_uvdev_to_node(const char *uvdev_path, uint8_t nodeid, bool wfr,
+		bool block_transfer) {
 	bool ret = false;
 	if ((uvdev_path == NULL) || (strlen(uvdev_path) == 0)) {
 		printf(PRINT_BOLDRED
@@ -170,7 +171,7 @@ bool load_flash_uvdev_to_node(const char *uvdev_path, uint8_t nodeid, bool wfr) 
 					printf("Flashing firmware '%s' to node 0x%x%s\n",
 							pkg.firmware, nodeid,
 							wfr ? " once it boots up" : "");
-					loadbin(dst, nodeid, wfr, false, true);
+					loadbin(dst, nodeid, wfr, false, block_transfer);
 					ret = true;
 				}
 				else {
@@ -185,7 +186,8 @@ bool load_flash_uvdev_to_node(const char *uvdev_path, uint8_t nodeid, bool wfr) 
 }
 
 
-bool load_flash_device_to_node(device_st *device, uint8_t nodeid, bool wfr) {
+bool load_flash_device_to_node(device_st *device, uint8_t nodeid, bool wfr,
+		bool block_transfer) {
 	bool ret = false;
 	if ((device == NULL) || (strlen(device->filepath) == 0)) {
 		printf(PRINT_BOLDRED
@@ -193,7 +195,8 @@ bool load_flash_device_to_node(device_st *device, uint8_t nodeid, bool wfr) {
 				"file before flashing firmware.\n" PRINT_RESET);
 	}
 	else {
-		ret = load_flash_uvdev_to_node(device->filepath, nodeid, wfr);
+		ret = load_flash_uvdev_to_node(device->filepath, nodeid, wfr,
+				block_transfer);
 	}
 	return ret;
 }
@@ -202,7 +205,7 @@ bool load_flash_device_to_node(device_st *device, uint8_t nodeid, bool wfr) {
 bool load_flash_device(device_st *device, bool wfr) {
 	// flash the device's own package to its own node id
 	return load_flash_device_to_node(device,
-			(device != NULL) ? device->nodeid : 0, wfr);
+			(device != NULL) ? device->nodeid : 0, wfr, true);
 }
 
 

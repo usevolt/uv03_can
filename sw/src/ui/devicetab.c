@@ -1394,6 +1394,82 @@ static const char *flashtarget_reason(device_st *device) {
 }
 
 
+/// @brief: The "Flash firmware" confirmation dialog. Like uv_uiacceptdialog, but
+/// its message is wrapped to the screen width (it is far longer than one line)
+/// and it carries a checkbox choosing between SDO block and segmented transfer.
+/// Static: the dialog holds pointers to its widgets until it closes.
+static struct {
+	uv_uidialog_st dialog;
+	uv_uiobject_st *buffer[5];
+	uv_uilabel_st info_label;
+	uv_uicheckbox_st block_cb;
+	uv_uibutton_st yes_btn;
+	uv_uibutton_st no_btn;
+	char wrapped[2304];
+	bool accepted;
+} flashdlg;
+
+
+static uv_uiobject_ret_e flashdlg_step(void *user_ptr, uint16_t step_ms) {
+	uv_uiobject_ret_e ret = UIOBJECT_RETURN_ALIVE;
+	if (uv_uibutton_clicked(&flashdlg.yes_btn)) {
+		flashdlg.accepted = true;
+		ret = UIOBJECT_RETURN_KILLED;
+	}
+	else if (uv_uibutton_clicked(&flashdlg.no_btn)) {
+		flashdlg.accepted = false;
+		ret = UIOBJECT_RETURN_KILLED;
+	}
+	else {
+	}
+	return ret;
+}
+
+
+/// @brief: Shows *msg* with "Yes" / "No" buttons and a transfer type checkbox,
+/// blocking until the user answers. Returns true on "Yes"; *block_transfer* is
+/// then set to true for SDO block transfer, false for segmented transfer. The
+/// checkbox starts at block transfer.
+static bool flashdlg_exec(const char *msg, bool *block_transfer,
+		const uv_uistyle_st *style) {
+	flashdlg.accepted = false;
+	uv_uidialog_init(&flashdlg.dialog, flashdlg.buffer,
+			UV_UIWINDOW_BUFFER_LEN(flashdlg.buffer), style);
+	uv_uidialog_set_stepcallback(&flashdlg.dialog, &flashdlg_step, NULL);
+	int16_t w = uv_uibb(&flashdlg.dialog)->width;
+	int16_t h = uv_uibb(&flashdlg.dialog)->height;
+
+	// the Yes / No buttons fill the bottom third, as in uv_uiacceptdialog
+	int16_t btn_y = h * 2 / 3;
+	int16_t cb_w = 10 * BUTTON_H;
+	int16_t cb_y = btn_y - BUTTON_H - 2 * MARGIN;
+
+	uvui_wrap_text(msg, style->font, w - 4 * MARGIN, flashdlg.wrapped,
+			sizeof(flashdlg.wrapped));
+	uv_uilabel_init(&flashdlg.info_label, style->font, ALIGN_CENTER,
+			C(0xFFFFFFFF), flashdlg.wrapped);
+	uv_uidialog_addxy(&flashdlg.dialog, &flashdlg.info_label,
+			2 * MARGIN, MARGIN, w - 4 * MARGIN, cb_y - 2 * MARGIN);
+
+	uv_uicheckbox_init(&flashdlg.block_cb, true,
+			"SDO block transfer (uncheck for segmented transfer)", style);
+	uv_uidialog_addxy(&flashdlg.dialog, &flashdlg.block_cb,
+			(w - cb_w) / 2, cb_y, cb_w, BUTTON_H);
+
+	uv_uibutton_init(&flashdlg.yes_btn, "Yes", style);
+	uv_uidialog_addxy(&flashdlg.dialog, &flashdlg.yes_btn,
+			0, btn_y, w / 2, h - btn_y);
+	uv_uibutton_init(&flashdlg.no_btn, "No", style);
+	uv_uidialog_addxy(&flashdlg.dialog, &flashdlg.no_btn,
+			w / 2, btn_y, w - w / 2, h - btn_y);
+
+	uv_uidialog_exec(&flashdlg.dialog);
+
+	*block_transfer = uv_uicheckbox_get_state(&flashdlg.block_cb);
+	return flashdlg.accepted;
+}
+
+
 #if !CONFIG_TARGET_WIN
 /// @brief: Scrolls the running-simulator list with the mouse wheel while the
 /// pointer hovers over it.
@@ -1989,7 +2065,6 @@ bool devicetab_step(void) {
 			}
 
 			if (proceed) {
-				uv_uiacceptdialog_st dialog = { };
 				char msgbuf[2048];
 				// note explaining the wait-for-boot-up behaviour for an offline
 				// device (it also tells the user how to cancel)
@@ -2042,15 +2117,15 @@ bool devicetab_step(void) {
 							(unsigned int) target->nodeid, offline_note, target_note,
 							boot_note);
 				}
-				if (uv_uiacceptdialog_exec(&dialog, msgbuf, "Yes", "No",
-						&uv_uistyles[0]) == UIACCEPTDIALOG_RET_YES) {
+				bool block = true;
+				if (flashdlg_exec(msgbuf, &block, &uv_uistyles[0])) {
 					// an offline device that is flashed at its own node id waits for
 					// its boot-up message before flashing
 					bool started = configless ?
 							load_flash_uvdev_to_node(picked,
-									target->nodeid, wfr) :
+									target->nodeid, wfr, block) :
 							load_flash_device_to_node(current_device,
-									target->nodeid, wfr);
+									target->nodeid, wfr, block);
 					if (started) {
 						// before the file is assigned below, which is the same file
 						flash_device = target;

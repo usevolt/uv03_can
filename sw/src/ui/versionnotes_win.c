@@ -21,6 +21,7 @@
 #if CONFIG_UI
 
 #include "ui/uv_uidialog.h"
+#include "ui/uvui.h"
 #include "selfupdate.h"
 #include "versionnotes.h"
 #include <stdio.h>
@@ -77,63 +78,6 @@ static char *text_strs;
 // whether the list holds any rows: an empty build shows a single label instead,
 // and the wheel then has nothing to move
 static bool list_shown;
-
-
-/// @brief: Breaks *src* into lines that fit *width* pixels, writing them into
-/// *dst* separated by newlines, which a label draws as lines of its own.
-///
-/// Words are kept whole; one that is wider than the column all by itself is left
-/// to overflow rather than cut in half, which no commit subject does.
-///
-/// @return: the number of lines written.
-static uint16_t vnw_wrap(const char *src, ui_font_st *font, int16_t width,
-		char *dst, uint16_t dst_len) {
-	uint16_t lines = 1;
-	uint16_t len = 0;
-	// where the line being filled starts in *dst*
-	uint16_t line_start = 0;
-	uint16_t i = 0;
-
-	dst[0] = '\0';
-	while ((src[i] != '\0') && ((len + 1) < dst_len)) {
-		if ((src[i] == ' ') || (src[i] == '\t')) {
-			// a run of blanks between two words becomes the single space written
-			// below, or the line break that replaces it
-			i++;
-		}
-		else {
-			// the word, and the space joining it to what is already on the line
-			uint16_t word_start = len;
-			if (len > line_start) {
-				dst[len] = ' ';
-				len++;
-			}
-			else {
-			}
-			while ((src[i] != '\0') && (src[i] != ' ') && (src[i] != '\t') &&
-					((len + 1) < dst_len)) {
-				dst[len] = src[i];
-				len++;
-				i++;
-			}
-			dst[len] = '\0';
-			// measured only once the whole word is there: a word that no longer
-			// fits moves down as a whole, and the space in front of it is what
-			// becomes the break
-			if ((word_start > line_start) &&
-					(uv_ui_get_string_width(&dst[line_start], font) > width)) {
-				dst[word_start] = '\n';
-				line_start = word_start + 1;
-				lines++;
-			}
-			else {
-			}
-		}
-	}
-	dst[len] = '\0';
-
-	return lines;
-}
 
 
 /// @brief: Releases what the rows were built from. Called only after
@@ -228,7 +172,7 @@ static int16_t vnw_build_rows(int16_t inner_w, const uv_uistyle_st *style) {
 	for (uint32_t i = 0; i < versionnotes_count(); i++) {
 		const versionnote_st *note = versionnotes_get(i);
 		char *text = &text_strs[i * VNW_TEXT_LEN];
-		uint16_t lines = vnw_wrap(note->text, style->font, text_w,
+		uint16_t lines = uvui_wrap_text(note->text, style->font, text_w,
 				text, VNW_TEXT_LEN);
 		int16_t row_h = (int16_t) lines * font_h;
 
