@@ -1958,12 +1958,16 @@ uv_errors_e db_check_can_if_version(db_st *db, uint16_t file_version,
 				}
 				else {
 					// expand ~ and resolve the path
-					wordexp_t exp = {};
 					char *path = line;
+#if !CONFIG_TARGET_WEB
+					// the web build's libc has no wordexp(), and its file
+					// system no home directory to expand ~ to
+					wordexp_t exp = {};
 					if (wordexp(line, &exp, WRDE_NOCMD) == 0 &&
 							exp.we_wordc > 0) {
 						path = exp.we_wordv[0];
 					}
+#endif
 					char resolved[PATH_MAX] = {};
 					if (realpath(path, resolved) != NULL) {
 						path = resolved;
@@ -1974,7 +1978,9 @@ uv_errors_e db_check_can_if_version(db_st *db, uint16_t file_version,
 					if (cmd_db(path)) {
 						print_revnotes(&db->revnotes, low, high);
 					}
+#if !CONFIG_TARGET_WEB
 					wordfree(&exp);
+#endif
 					free(line);
 				}
 			}
