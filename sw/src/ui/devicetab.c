@@ -1396,12 +1396,14 @@ static const char *flashtarget_reason(device_st *device) {
 
 /// @brief: The "Flash firmware" confirmation dialog. Like uv_uiacceptdialog, but
 /// its message is wrapped to the screen width (it is far longer than one line)
-/// and it carries a checkbox choosing between SDO block and segmented transfer.
+/// and it carries checkboxes choosing whether to wait for the device to reset, and
+/// between SDO block and segmented transfer.
 /// Static: the dialog holds pointers to its widgets until it closes.
 static struct {
 	uv_uidialog_st dialog;
-	uv_uiobject_st *buffer[5];
+	uv_uiobject_st *buffer[6];
 	uv_uilabel_st info_label;
+	uv_uicheckbox_st wfr_cb;
 	uv_uicheckbox_st block_cb;
 	uv_uibutton_st yes_btn;
 	uv_uibutton_st no_btn;
@@ -1426,11 +1428,13 @@ static uv_uiobject_ret_e flashdlg_step(void *user_ptr, uint16_t step_ms) {
 }
 
 
-/// @brief: Shows *msg* with "Yes" / "No" buttons and a transfer type checkbox,
-/// blocking until the user answers. Returns true on "Yes"; *block_transfer* is
-/// then set to true for SDO block transfer, false for segmented transfer. The
-/// checkbox starts at block transfer.
-static bool flashdlg_exec(const char *msg, bool *block_transfer,
+/// @brief: Shows *msg* with "Yes" / "No" buttons and the flashing option
+/// checkboxes, blocking until the user answers. Returns true on "Yes".
+/// @param wfr: in: the initial state of the wait-for-reset checkbox. out: true to
+/// wait for the device's boot-up message, false to reset the device.
+/// @param block_transfer: out: true for SDO block transfer (the checkbox's
+/// initial state), false for segmented transfer.
+static bool flashdlg_exec(const char *msg, bool *wfr, bool *block_transfer,
 		const uv_uistyle_st *style) {
 	flashdlg.accepted = false;
 	uv_uidialog_init(&flashdlg.dialog, flashdlg.buffer,
@@ -1442,19 +1446,25 @@ static bool flashdlg_exec(const char *msg, bool *block_transfer,
 	// the Yes / No buttons fill the bottom third, as in uv_uiacceptdialog
 	int16_t btn_y = h * 2 / 3;
 	int16_t cb_w = 10 * BUTTON_H;
-	int16_t cb_y = btn_y - BUTTON_H - 2 * MARGIN;
+	int16_t block_y = btn_y - BUTTON_H - 2 * MARGIN;
+	int16_t wfr_y = block_y - BUTTON_H - MARGIN;
 
 	uvui_wrap_text(msg, style->font, w - 4 * MARGIN, flashdlg.wrapped,
 			sizeof(flashdlg.wrapped));
 	uv_uilabel_init(&flashdlg.info_label, style->font, ALIGN_CENTER,
 			C(0xFFFFFFFF), flashdlg.wrapped);
 	uv_uidialog_addxy(&flashdlg.dialog, &flashdlg.info_label,
-			2 * MARGIN, MARGIN, w - 4 * MARGIN, cb_y - 2 * MARGIN);
+			2 * MARGIN, MARGIN, w - 4 * MARGIN, wfr_y - 2 * MARGIN);
+
+	uv_uicheckbox_init(&flashdlg.wfr_cb, *wfr,
+			"Wait for reset (uncheck to reset the device now)", style);
+	uv_uidialog_addxy(&flashdlg.dialog, &flashdlg.wfr_cb,
+			(w - cb_w) / 2, wfr_y, cb_w, BUTTON_H);
 
 	uv_uicheckbox_init(&flashdlg.block_cb, true,
 			"SDO block transfer (uncheck for segmented transfer)", style);
 	uv_uidialog_addxy(&flashdlg.dialog, &flashdlg.block_cb,
-			(w - cb_w) / 2, cb_y, cb_w, BUTTON_H);
+			(w - cb_w) / 2, block_y, cb_w, BUTTON_H);
 
 	uv_uibutton_init(&flashdlg.yes_btn, "Yes", style);
 	uv_uidialog_addxy(&flashdlg.dialog, &flashdlg.yes_btn,
@@ -1465,6 +1475,7 @@ static bool flashdlg_exec(const char *msg, bool *block_transfer,
 
 	uv_uidialog_exec(&flashdlg.dialog);
 
+	*wfr = uv_uicheckbox_get_state(&flashdlg.wfr_cb);
 	*block_transfer = uv_uicheckbox_get_state(&flashdlg.block_cb);
 	return flashdlg.accepted;
 }
@@ -2007,6 +2018,8 @@ bool devicetab_step(void) {
 			// still be waited for instead, which is the only choice left when the
 			// bus holds no live device at all.
 			device_st *target = current_device;
+			// initial state of the dialog's wait-for-reset checkbox: checked when
+			// the device to flash is offline
 			bool wfr = false;
 			if (proceed && offline) {
 				uint8_t live = 0;
@@ -2066,11 +2079,11 @@ bool devicetab_step(void) {
 
 			if (proceed) {
 				char msgbuf[2048];
-				// note explaining the wait-for-boot-up behaviour for an offline
-				// device (it also tells the user how to cancel)
-				const char *offline_note = wfr ?
-						" The device is offline: flashing will begin once it is "
-						"powered on. Click the button again to cancel." : "";
+				// note explaining the wait-for-reset checkbox and how to cancel
+				const char *wfr_note =
+						"\n\nWith \"Wait for reset\" checked, flashing begins once "
+						"the device is powered on or reset. Click the flash button "
+						"again to cancel.";
 				// note naming the other device the firmware goes to
 				char target_note[256] = "";
 				if (target != current_device) {
@@ -2104,23 +2117,22 @@ bool devicetab_step(void) {
 							"0x%x?\n\n"
 							"uvcan cannot verify that this package is suitable for "
 							"this device \342\200\224 you are responsible for "
-							"choosing the correct firmware. The device will be reset "
-							"and must not be powered off during flashing.%s%s%s",
+							"choosing the correct firmware. The device must not "
+							"be powered off during flashing.%s%s%s",
 							base, (unsigned int) target->nodeid,
-							offline_note, target_note, boot_note);
+							wfr_note, target_note, boot_note);
 				}
 				else {
 					snprintf(msgbuf, sizeof(msgbuf),
 							"Flash the firmware to the device at node 0x%x? The "
-							"device will be reset and must not be powered off during "
-							"flashing.%s%s%s",
-							(unsigned int) target->nodeid, offline_note, target_note,
+							"device must not be powered off during flashing.%s%s%s",
+							(unsigned int) target->nodeid, wfr_note, target_note,
 							boot_note);
 				}
 				bool block = true;
-				if (flashdlg_exec(msgbuf, &block, &uv_uistyles[0])) {
-					// an offline device that is flashed at its own node id waits for
-					// its boot-up message before flashing
+				if (flashdlg_exec(msgbuf, &wfr, &block, &uv_uistyles[0])) {
+					// with wfr the flash waits for the device's boot-up message
+					// instead of resetting the device
 					bool started = configless ?
 							load_flash_uvdev_to_node(picked,
 									target->nodeid, wfr, block) :
