@@ -436,7 +436,7 @@ bool loadesp32_load_device_is_finished(void) {
 // such device is refused.
 static void loadesp32_devices(uint8_t start, uint8_t end) {
 	// a node id forced on the command line wins over the device's own
-	system_apply_forced_nodeid(&dev.system, start, end);
+	system_apply_forced_nodeid(&dev.system, start, end, false);
 	device_st *target = NULL;
 	uint8_t count = 0;
 	for (uint8_t i = start; i < end; i++) {

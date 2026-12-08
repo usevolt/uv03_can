@@ -392,7 +392,10 @@ bool find_update_device_states(system_st *sys) {
 /// @brief: Reads the Identity object of *nodeid* and adds it to the system with
 /// its live NMT state and software version. Usevolt nodes (matching vendor id)
 /// are added as normal devices; other manufacturers' nodes are added flagged as
-/// third-party. Returns true if a device was added. Called as soon as a node's
+/// third-party. A device already at that node id is never duplicated: one without
+/// a configuration file (e.g. a BOOT-UP placeholder) gets the identity in place,
+/// and one with a file is left as it is. Returns true if a device was added or
+/// updated. Called as soon as a node's
 /// heartbeat appears so the UI can show its tab live.
 static bool find_try_add_node(uint8_t nodeid) {
 	bool added = false;
@@ -403,9 +406,26 @@ static bool find_try_add_node(uint8_t nodeid) {
 		uint32_t product_code = 0;
 		uv_canopen_sdo_read(nodeid, IDENTITY_INDEX,
 				IDENTITY_SUB_PRODUCT, sizeof(product_code), &product_code);
-		device_st *device = system_add_found_device(&dev.system, nodeid,
-				vendor_id, product_code);
-		if (device != NULL) {
+		// looked up only after the SDO reads: a system file may have been loaded
+		// while they were going on
+		device_st *device = system_find_device(&dev.system, nodeid);
+		bool has_file = (device != NULL) && (strlen(device->filepath) != 0);
+		if (has_file) {
+			// the configuration file already gives the device its identity
+		}
+		else if (device != NULL) {
+			device->vendor_id = vendor_id;
+			device->product_code = product_code;
+			device->loaded = true;
+		}
+		else {
+			device = system_add_found_device(&dev.system, nodeid,
+					vendor_id, product_code);
+		}
+		if (has_file) {
+			// nothing to do
+		}
+		else if (device != NULL) {
 			bool thirdparty = (vendor_id != CANOPEN_USEVOLT_VENDOR_ID);
 			device->thirdparty = thirdparty;
 			// record the device's live NMT state from its last heartbeat
@@ -439,8 +459,17 @@ static bool find_try_add_node(uint8_t nodeid) {
 /// readable state and a later scan reads them. Returns true if a device was added.
 static bool find_add_bootup_node(uint8_t nodeid) {
 	bool added = false;
-	device_st *device = system_add_found_device(&dev.system, nodeid, 0, 0);
-	if (device != NULL) {
+	device_st *device = NULL;
+	bool exists = (system_find_device(&dev.system, nodeid) != NULL);
+	if (!exists) {
+		device = system_add_found_device(&dev.system, nodeid, 0, 0);
+	}
+	else {
+	}
+	if (exists) {
+		// e.g. a system file loaded during the search brought it: no duplicates
+	}
+	else if (device != NULL) {
 		device->state = DEV_STATE_BOOTUP;
 		printf("Found device at node 0x%x in BOOT-UP state (bootloader); "
 				"its identity is not read while it is booting.\n",
@@ -452,21 +481,6 @@ static bool find_add_bootup_node(uint8_t nodeid) {
 				"full; ignoring it.\n", (unsigned int) nodeid);
 	}
 	return added;
-}
-
-
-/// @brief: Removes the first device in the system matching *nodeid*. Used to drop
-/// a BOOT-UP placeholder once the same node has become readable and been re-added
-/// with its full identity: the placeholder was added earlier, so it is the first
-/// (lower-indexed) of the two matching entries and the one removed here.
-static void find_drop_device(uint8_t nodeid) {
-	for (uint8_t i = 0; i < system_get_dev_count(&dev.system); i++) {
-		device_st *d = system_get_dev(&dev.system, i);
-		if (d->nodeid == nodeid) {
-			system_remove_device(&dev.system, d);
-			break;
-		}
-	}
 }
 
 
@@ -486,20 +500,6 @@ void find_blacklist_node(uint8_t nodeid) {
 
 void find_clear_blacklist(void) {
 	memset(blacklist_bits, 0, sizeof(blacklist_bits));
-}
-
-
-/// @brief: Returns the first device in the system with the given node id, or NULL.
-static device_st *find_device_by_nodeid(uint8_t nodeid) {
-	device_st *ret = NULL;
-	for (uint8_t i = 0; i < system_get_dev_count(&dev.system); i++) {
-		device_st *d = system_get_dev(&dev.system, i);
-		if (d->nodeid == nodeid) {
-			ret = d;
-			break;
-		}
-	}
-	return ret;
 }
 
 
@@ -540,7 +540,7 @@ static bool find_adopt_booted_device(uint32_t now) {
 		if (appeared) {
 			device_st *d = boot_expect_device;
 			if (system_holds_device(&dev.system, d) &&
-					(find_device_by_nodeid(nodeid) == NULL)) {
+					(system_find_device(&dev.system, nodeid) == NULL)) {
 				printf("Node 0x%x booted right after flashing node 0x%x, at the "
 						"package's default node id: the device's settings were "
 						"reset. Following it to node 0x%x.\n",
@@ -593,21 +593,17 @@ bool find_poll_new_devices(void) {
 		if (node_blacklisted(nodeid) || (live_added[nodeid] == 2)) {
 			continue;
 		}
-		device_st *existing = find_device_by_nodeid(nodeid);
+		device_st *existing = system_find_device(&dev.system, nodeid);
 		uint8_t nmt = last_nmt_state[nodeid];
 		bool readable = (nmt == CANOPEN_OPERATIONAL) ||
 				(nmt == CANOPEN_PREOPERATIONAL);
 		if (readable) {
 			if ((existing == NULL) || (live_added[nodeid] == 1)) {
 				// a brand-new readable node, or our BOOT-UP placeholder that has
-				// become readable: read its identity and add it as a full device,
-				// dropping the placeholder afterwards
-				uint8_t prev = live_added[nodeid];
+				// become readable: read its identity and add it as a full device
+				// (the placeholder is updated in place)
 				live_added[nodeid] = 2;
 				if (find_try_add_node(nodeid)) {
-					if (prev == 1) {
-						find_drop_device(nodeid);
-					}
 					changed = true;
 				}
 			}
@@ -679,16 +675,10 @@ uint8_t find_devices(void) {
 					(nmt == CANOPEN_PREOPERATIONAL)) {
 				// only PRE-OPERATIONAL / OPERATIONAL nodes answer SDO reads: read
 				// the Identity object and add the node as a full device. If it was
-				// first seen booting up, drop that placeholder now that the real
-				// identity is available. Mark it done either way so a device whose
+				// first seen booting up, that placeholder is updated in place. Mark it done either way so a device whose
 				// Identity object does not answer is not re-read every cycle.
-				bool was_placeholder = (node_added[nodeid] == 1);
 				node_added[nodeid] = 2;
-				if (find_try_add_node(nodeid)) {
-					if (was_placeholder) {
-						find_drop_device(nodeid);
-					}
-				}
+				find_try_add_node(nodeid);
 			}
 			else if (node_added[nodeid] == 0) {
 				// BOOT-UP (or any other non-readable NMT state): show the device so

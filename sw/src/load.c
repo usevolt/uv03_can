@@ -257,17 +257,31 @@ static bool flash_uvdev_sync(const char *uvdev_path, uint8_t nodeid,
 
 
 // Flashes the firmware of every system device in the index range [start, end)
-// to its own node id, in turn. Devices with no configuration package are skipped
+// to its own node id, in turn. With *sysfile_only* only those the system file
+// loaded last holds. Devices with no configuration package are skipped
 // with a warning. Prints a per-run summary.
-static void flash_devices(uint8_t start, uint8_t end,
+static void flash_devices(uint8_t start, uint8_t end, bool sysfile_only,
 		bool wfr, bool uv, bool block_transfer) {
 	// a node id forced on the command line (with *forcenodeid* or a
 	// '<file>:<nodeid>' suffix) wins over the device's own
-	system_apply_forced_nodeid(&dev.system, start, end);
+	system_apply_forced_nodeid(&dev.system, start, end, sysfile_only);
 	uint8_t total = 0;
 	uint8_t ok = 0;
+	uint8_t index = 0;
+	uint8_t count = 0;
+	for (uint8_t i = start; i < end; i++) {
+		if (!sysfile_only || dev.system.devs[i].in_sysfile) {
+			count++;
+		}
+		else {
+		}
+	}
 	for (uint8_t i = start; i < end; i++) {
 		device_st *d = &dev.system.devs[i];
+		if (sysfile_only && !d->in_sysfile) {
+			continue;
+		}
+		index++;
 		if (strlen(d->filepath) == 0) {
 			printf(PRINT_BOLDYELLOW "Skipping device '%s' (node 0x%x): no "
 					"configuration package.\n" PRINT_RESET,
@@ -276,7 +290,7 @@ static void flash_devices(uint8_t start, uint8_t end,
 		}
 		total++;
 		printf("\n=== Flashing device %u/%u: '%s' (node 0x%x) ===\n",
-				(unsigned int) (i - start + 1), (unsigned int) (end - start),
+				(unsigned int) index, (unsigned int) count,
 				d->name, (unsigned int) d->nodeid);
 		if (flash_uvdev_sync(d->filepath, d->nodeid, wfr, uv, block_transfer)) {
 			ok++;
@@ -321,13 +335,14 @@ static void load_dispatch_step(void *ptr) {
 		// the node id in the argument is out of range; already reported
 	}
 	else if (path_is_uvsys(arg)) {
-		uint8_t prev = dev.system.dev_count;
 		if (!system_set_file(&dev.system, arg)) {
 			printf(PRINT_BOLDRED "ERROR: failed to load system package '%s'.\n"
 					PRINT_RESET, arg);
 		}
 		else {
-			flash_devices(prev, dev.system.dev_count, wfr, uv, block);
+			// the file's devices, some of which may have been in the system
+			// already
+			flash_devices(0, dev.system.dev_count, true, wfr, uv, block);
 		}
 	}
 	else if (path_is_uvdev(arg)) {
@@ -338,7 +353,7 @@ static void load_dispatch_step(void *ptr) {
 					PRINT_RESET, arg);
 		}
 		else {
-			flash_devices(prev, dev.system.dev_count, wfr, uv, block);
+			flash_devices(prev, dev.system.dev_count, false, wfr, uv, block);
 		}
 	}
 	else if (arg != NULL) {
@@ -348,7 +363,7 @@ static void load_dispatch_step(void *ptr) {
 	}
 	else if (dev.system.dev_count != 0) {
 		// no file given: flash the devices already loaded with --dev / --sys
-		flash_devices(0, dev.system.dev_count, wfr, uv, block);
+		flash_devices(0, dev.system.dev_count, false, wfr, uv, block);
 	}
 	else if (strlen(makeuvdev_get_firmware()) != 0) {
 		// nothing to flash but a firmware binary was named with --firmware (the

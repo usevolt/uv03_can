@@ -129,6 +129,9 @@ typedef struct {
 	/// entry, extracted into the package's temp dir). Empty otherwise. Used to
 	/// offer loading those parameters onto the device once it is online.
 	char param_file[1024];
+	/// @brief: True when the system file loaded last holds this device, whether it
+	/// added the device or was attached to one already in the system.
+	bool in_sysfile;
 } device_st;
 
 
@@ -236,7 +239,11 @@ void system_nodeids_restore(system_st *this, const system_nodeids_st *src);
 /// one device is left untouched and the user is told that the forced node id is
 /// ignored -- otherwise every device of a system would be written to that one
 /// node id. Does nothing when no node id was forced.
-void system_apply_forced_nodeid(system_st *this, uint8_t start, uint8_t end);
+///
+/// With *sysfile_only* only the range's devices which the system file loaded
+/// last holds (see device_st.in_sysfile) are considered.
+void system_apply_forced_nodeid(system_st *this, uint8_t start, uint8_t end,
+		bool sysfile_only);
 
 /// @brief: Drops the node id selected on the command line, so that nothing
 /// after this point is addressed with it. Called when the UI takes over: a
@@ -287,10 +294,12 @@ void system_remove_tmpdirs(void);
 /// .uvdev extraction directories are tracked the same way.
 bool system_mktempdir(const char *prefix, char *dest, size_t dest_len);
 
-/// @brief: Assigns a system configuration file.
+/// @brief: Loads a system configuration file.
 ///
-/// STUB: currently only stores the path and derives the system name from the
-/// file name. Parsing the file contents is left as a TODO.
+/// The devices of the file are added to the ones already in the system. A device
+/// whose node id is already in the system (e.g. found on the bus) is not added
+/// again: the existing one takes the file's package and parameters instead. The
+/// devices the file holds are marked with device_st.in_sysfile.
 bool system_set_file(system_st *this, const char *filepath);
 
 /// @brief: Appends a device described by *filepath* to the system.
@@ -300,6 +309,10 @@ bool system_set_file(system_st *this, const char *filepath);
 /// CAN revision number. Returns false if the system already holds
 /// SYSTEM_DEV_MAX_COUNT devices.
 bool system_add_device(system_st *this, const char *filepath, uint8_t nodeid);
+
+/// @brief: Returns the first device with the node id *nodeid*, or NULL when there
+/// is none. Node id 0 (unknown) matches no device.
+device_st *system_find_device(system_st *this, uint8_t nodeid);
 
 /// @brief: Appends an empty (unconfigured) device, e.g. one created from the
 /// UI's "Add device" tab. Returns a pointer to the new device, or NULL if the

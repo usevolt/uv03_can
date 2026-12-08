@@ -1639,8 +1639,8 @@ bool devicetab_step(void) {
 			ret = true;
 		}
 		// "Load system configuration from file": pick a .uvsys file and load it.
-		// system_set_file() appends a device per its uvsys.json DEVS entry (see
-		// system.c). If any of those devices are online and carry a saved
+		// system_set_file() adds a device per its uvsys.json DEVS entry, or updates
+		// the one already at that node id (see system.c). If any of those devices are online and carry a saved
 		// parameter file, offer to load those parameters onto the devices.
 		else if (uv_uibutton_clicked(&content.sys_load_btn)) {
 			char path[1024] = "";

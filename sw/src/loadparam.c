@@ -365,21 +365,26 @@ static bool loadparam_ask_continue(uint8_t nodeid, uint8_t remaining) {
 
 
 // Loads bundled parameters onto each system device in the index range [start,
-// end). Each device's own PARAM file (recorded when the system package was loaded)
+// end), with *sysfile_only* only onto those the system file loaded last holds.
+// Each device's own PARAM file (recorded when the system package was loaded)
 // is the source; a device with no bundled parameters is skipped with a warning.
 //
 // The devices are loaded as one system (loadparam_system), so EMCY messages are
 // suppressed on all of them before the first parameter is written and they are
 // reset together at the end, instead of each device running its own
 // suppress/write/store/reset cycle while the others are still live.
-static void loadparam_devices(uint8_t start, uint8_t end) {
+static void loadparam_devices(uint8_t start, uint8_t end, bool sysfile_only) {
 	// a node id forced on the command line (with *forcenodeid* or a
 	// '<file>:<nodeid>' suffix) wins over the device's own
-	system_apply_forced_nodeid(&dev.system, start, end);
+	system_apply_forced_nodeid(&dev.system, start, end, sysfile_only);
 	device_st *devices[SYSTEM_DEV_MAX_COUNT];
 	uint8_t count = 0;
 	for (uint8_t i = start; (i < end) && (count < SYSTEM_DEV_MAX_COUNT); i++) {
-		devices[count++] = &dev.system.devs[i];
+		if (!sysfile_only || dev.system.devs[i].in_sysfile) {
+			devices[count++] = &dev.system.devs[i];
+		}
+		else {
+		}
 	}
 	loadparam_system(devices, count);
 }
@@ -486,12 +491,13 @@ static void loadparam_dispatch_step(void *ptr) {
 		// already reported
 	}
 	else if (path_is_uvsys(arg)) {
-		uint8_t prev = dev.system.dev_count;
 		if (!system_set_file(&dev.system, arg)) {
 			ERROR("ERROR: failed to load system package '%s'.\n", arg);
 		}
 		else {
-			loadparam_devices(prev, dev.system.dev_count);
+			// the file's devices, some of which may have been in the system
+			// already
+			loadparam_devices(0, dev.system.dev_count, true);
 		}
 	}
 	else if (path_is_uvdev(arg)) {
@@ -505,7 +511,7 @@ static void loadparam_dispatch_step(void *ptr) {
 	}
 	else if (dev.system.dev_count != 0) {
 		// no file given: push bundled parameters for the loaded --dev / --sys devices
-		loadparam_devices(0, dev.system.dev_count);
+		loadparam_devices(0, dev.system.dev_count, false);
 	}
 	else {
 		ERRORSTR("ERROR: no parameter file given and no devices loaded with "

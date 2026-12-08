@@ -43,7 +43,7 @@ static void run_media_paths(const char *const *paths, uint32_t n,
 		const char *strip_prefix);
 static bool loadmedia_uvdev(const char *uvdev_path, uint8_t nodeid);
 static void wait_node_operational(uint8_t nodeid);
-static void loadmedia_devices(uint8_t start, uint8_t end);
+static void loadmedia_devices(uint8_t start, uint8_t end, bool sysfile_only);
 static void loadmedia_dispatch_step(void *ptr);
 
 
@@ -479,14 +479,18 @@ static void loadmedia_device_task(void *ptr) {
 
 
 // Loads bundled media onto each system device in the index range [start, end).
+// With *sysfile_only* only onto those the system file loaded last holds.
 // Each device's own .uvdev package supplies the media; a device with no package,
 // or whose package bundles no media, is skipped with a warning.
-static void loadmedia_devices(uint8_t start, uint8_t end) {
+static void loadmedia_devices(uint8_t start, uint8_t end, bool sysfile_only) {
 	// a node id forced on the command line (with *forcenodeid* or a
 	// '<file>:<nodeid>' suffix) wins over the device's own
-	system_apply_forced_nodeid(&dev.system, start, end);
+	system_apply_forced_nodeid(&dev.system, start, end, sysfile_only);
 	for (uint8_t i = start; i < end; i++) {
 		device_st *d = &dev.system.devs[i];
+		if (sysfile_only && !d->in_sysfile) {
+			continue;
+		}
 		if (strlen(d->filepath) == 0) {
 			printf(PRINT_BOLDYELLOW "Skipping device '%s' (node 0x%x): no "
 					"configuration package.\n" PRINT_RESET,
@@ -523,13 +527,14 @@ static void loadmedia_dispatch_step(void *ptr) {
 		// the node id in the argument is out of range; already reported
 	}
 	else if (path_is_uvsys(arg)) {
-		uint8_t prev = dev.system.dev_count;
 		if (!system_set_file(&dev.system, arg)) {
 			printf(PRINT_BOLDRED "ERROR: failed to load system package '%s'.\n"
 					PRINT_RESET, arg);
 		}
 		else {
-			loadmedia_devices(prev, dev.system.dev_count);
+			// the file's devices, some of which may have been in the system
+			// already
+			loadmedia_devices(0, dev.system.dev_count, true);
 		}
 	}
 	else if (path_is_uvdev(arg)) {
@@ -540,7 +545,7 @@ static void loadmedia_dispatch_step(void *ptr) {
 					PRINT_RESET, arg);
 		}
 		else {
-			loadmedia_devices(prev, dev.system.dev_count);
+			loadmedia_devices(prev, dev.system.dev_count, false);
 		}
 	}
 	else if (arg != NULL) {
@@ -563,7 +568,7 @@ static void loadmedia_dispatch_step(void *ptr) {
 	}
 	else if (dev.system.dev_count != 0) {
 		// no file given: push bundled media for the loaded --dev / --sys devices
-		loadmedia_devices(0, dev.system.dev_count);
+		loadmedia_devices(0, dev.system.dev_count, false);
 	}
 	else {
 		printf(PRINT_BOLDRED "ERROR: no media given. Provide a media file or "

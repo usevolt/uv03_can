@@ -181,8 +181,13 @@ static uint8_t sysfile_entry_nodeid(parser_node_st obj) {
 }
 
 
+static void device_assign_file(device_st *device, const char *filepath,
+		uint8_t nodeid);
+
+
 // Parses the DEVS array of an already-loaded system manifest (*manifest* is the
-// manifest root) and appends one device per entry, each from its UVDEV package
+// manifest root) and adds one device per entry (or updates the one already at the
+// entry's node id, so that no two devices share one), each from its UVDEV package
 // (extracted under *tmpdir*) and initialized with the entry's NODEID. The entry's
 // PARAM file (if any) is recorded on the device. Returns true when a valid DEVS
 // array was found (even if empty).
@@ -204,6 +209,9 @@ static bool system_parse_sysfile(system_st *this, parser_node_st manifest,
 		printf("System file saved on %s\n",
 				(strlen(this->date) != 0) ? this->date : "an unknown date");
 		this->sysfile_dev_count = 0;
+		for (uint8_t i = 0; i < this->dev_count; i++) {
+			this->devs[i].in_sysfile = false;
+		}
 
 		unsigned int count = parser_array_get_size(devs);
 		for (unsigned int i = 0; i < count; i++) {
@@ -227,11 +235,30 @@ static bool system_parse_sysfile(system_st *this, parser_node_st manifest,
 			char uvdev_path[1600];
 			snprintf(uvdev_path, sizeof(uvdev_path), "%s/%s", tmpdir, uvdev_name);
 
-			// add the device exactly like --dev does, with the given node id
-			if (system_add_device(this, uvdev_path, nodeid)) {
+			if (nodeid == 0) {
+				// needed for finding the device which is already at that node id
+				nodeid = system_read_file_nodeid(uvdev_path);
+			}
+
+			device_st *added = system_find_device(this, nodeid);
+			if (added != NULL) {
+				// the node id is already in the system, e.g. found on the bus: give
+				// that device the file's package. Its live state is kept.
+				device_assign_file(added, uvdev_path, nodeid);
+				added->thirdparty = false;
+			}
+			// otherwise add the device exactly like --dev does
+			else if (system_add_device(this, uvdev_path, nodeid)) {
+				added = &this->devs[this->dev_count - 1];
+			}
+			else {
+				// the system is full
+			}
+
+			if (added != NULL) {
+				added->in_sysfile = true;
 				// record the saved parameter file (PARAM) for this device, if any,
 				// so the UI can later offer to load it onto the online device
-				device_st *added = &this->devs[this->dev_count - 1];
 				added->param_file[0] = '\0';
 				parser_node_st pf = parser_find_child(obj, "PARAM");
 				if (parser_node_is_valid(pf) &&
@@ -246,17 +273,23 @@ static bool system_parse_sysfile(system_st *this, parser_node_st manifest,
 						(strlen(added->conf_version) != 0) ?
 								added->conf_version : "unknown");
 				// remember the file's contents for the system tab
-				sysfile_dev_st *sd = &this->sysfile_devs[this->sysfile_dev_count++];
-				snprintf(sd->uvdev, sizeof(sd->uvdev), "%.*s",
-						(int) sizeof(sd->uvdev) - 1, uvdev_name);
-				snprintf(sd->devname, sizeof(sd->devname), "%s", added->devname);
-				snprintf(sd->version, sizeof(sd->version), "%s",
-						added->conf_version);
-				sd->nodeid = added->nodeid;
+				if (this->sysfile_dev_count < SYSTEM_DEV_MAX_COUNT) {
+					sysfile_dev_st *sd =
+							&this->sysfile_devs[this->sysfile_dev_count++];
+					snprintf(sd->uvdev, sizeof(sd->uvdev), "%.*s",
+							(int) sizeof(sd->uvdev) - 1, uvdev_name);
+					snprintf(sd->devname, sizeof(sd->devname), "%s",
+							added->devname);
+					snprintf(sd->version, sizeof(sd->version), "%s",
+							added->conf_version);
+					sd->nodeid = added->nodeid;
+				}
+				else {
+				}
 			}
 			else {
-				PRINT("System is full; ignoring the remaining devices.\n");
-				break;
+				// keep going: a later entry may belong to a device already present
+				PRINT("System is full; ignoring device '%s'.\n", uvdev_name);
 			}
 		}
 		ret = true;
@@ -269,7 +302,7 @@ bool system_set_file(system_st *this, const char *filepath) {
 	bool ret = false;
 
 	// NOTE: the existing devices are intentionally NOT cleared. The system file's
-	// devices are appended to whatever is already loaded.
+	// devices are merged, by node id, into whatever is already loaded.
 
 	// .uvsys is a plain zip archive; extract it into a fresh temporary directory
 	char tmpdir[1024];
@@ -606,6 +639,23 @@ bool system_add_device(system_st *this, const char *filepath, uint8_t nodeid) {
 }
 
 
+device_st *system_find_device(system_st *this, uint8_t nodeid) {
+	device_st *ret = NULL;
+	if (nodeid != 0) {
+		for (uint8_t i = 0; (i < this->dev_count) && (ret == NULL); i++) {
+			if (this->devs[i].nodeid == nodeid) {
+				ret = &this->devs[i];
+			}
+			else {
+			}
+		}
+	}
+	else {
+	}
+	return ret;
+}
+
+
 device_st *system_set_cmdline_dev_nodeid(system_st *this, uint8_t nodeid) {
 	device_st *ret = NULL;
 	if ((this->last_cmdline_dev != 0) &&
@@ -643,15 +693,26 @@ void system_nodeids_restore(system_st *this, const system_nodeids_st *src) {
 }
 
 
-void system_apply_forced_nodeid(system_st *this, uint8_t start, uint8_t end) {
-	if (this->forcenodeid && (end > start)) {
-		if ((end - start) > 1) {
+void system_apply_forced_nodeid(system_st *this, uint8_t start, uint8_t end,
+		bool sysfile_only) {
+	uint8_t count = 0;
+	device_st *device = NULL;
+	for (uint8_t i = start; i < end; i++) {
+		if (!sysfile_only || this->devs[i].in_sysfile) {
+			device = &this->devs[i];
+			count++;
+		}
+		else {
+		}
+	}
+	if (this->forcenodeid && (count > 0)) {
+		if (count > 1) {
 			printf(PRINT_BOLDYELLOW
 					"WARNING: the node id forced on the command line (0x%x) cannot "
 					"name any one of the %u devices; ignoring it. Each device is "
 					"addressed with its own node id.\n" PRINT_RESET,
 					(unsigned int) this->forced_nodeid,
-					(unsigned int) (end - start));
+					(unsigned int) count);
 			fflush(stdout);
 			// really drop the selection, so that nothing further down (e.g.
 			// *loadparam* reprogramming a device's node id from its parameter
@@ -661,7 +722,7 @@ void system_apply_forced_nodeid(system_st *this, uint8_t start, uint8_t end) {
 			this->forcenodeid = false;
 		}
 		else {
-			this->devs[start].nodeid = this->forced_nodeid;
+			device->nodeid = this->forced_nodeid;
 		}
 	}
 }
