@@ -2019,7 +2019,7 @@ bool devicetab_step(void) {
 			// bus holds no live device at all.
 			device_st *target = current_device;
 			// initial state of the dialog's wait-for-reset checkbox: checked when
-			// the device to flash is offline
+			// the device to flash is offline or in its bootloader
 			bool wfr = false;
 			if (proceed && offline) {
 				uint8_t live = 0;
@@ -2056,6 +2056,13 @@ bool devicetab_step(void) {
 						proceed = false;
 					}
 				}
+			}
+
+			// A bootloader with no valid application repeats its boot-up message, so
+			// waiting for it starts the flash right away. Resetting it instead would
+			// make an older bootloader take its incomplete application as valid.
+			if (target->state == DEV_STATE_BOOTUP) {
+				wfr = true;
 			}
 
 			// A device stuck in BOOTUP sits in its bootloader with no running

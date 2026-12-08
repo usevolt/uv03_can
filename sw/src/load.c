@@ -432,6 +432,25 @@ static void can_callb(void * ptr, uv_can_msg_st *msg) {
 	}
 }
 
+
+/// @brief: Warns that the flash may have failed because uvcan reset the device.
+/// A bootloader older than 2026-11-28 which is reset while it holds no complete
+/// application marks the flash contents as a valid application and boots it. Its
+/// version cannot be read, so this is only a guess based on how the flash failed.
+static void warn_old_bootloader(void) {
+	printf(PRINT_BOLDYELLOW
+			"WARNING: The device did not start the download after it was reset. "
+			"Check that it is powered on and that the node id 0x%x is correct. "
+			"If they are, the device may have an older bootloader which doesn't "
+			"support resetting before the download. Try flashing with "
+			"\"Wait for reset\" checked (--%s on the command line), and power "
+			"cycle the device when uvcan starts waiting for it.\n" PRINT_RESET,
+			(unsigned int) this->nodeid,
+			this->block_transfer ? "loadbinwfr" : "segloadbinwfr");
+	fflush(stdout);
+}
+
+
 void load_step(void *ptr) {
 	this->finished = false;
 	this->success = false;
@@ -640,10 +659,24 @@ void load_step(void *ptr) {
 				if (e != ERR_NONE) {
 					printf("Downloading the binary failed. Error code: %u\n", e);
 					success = false;
+					// data_index stays at zero if the device never answered the
+					// download request. A download which failed later than that
+					// was not affected by the reset.
+					if (!this->wfr && !this->cancel &&
+							(_canopen.sdo.client.data_index == 0)) {
+						warn_old_bootloader();
+					}
 				}
 				else {
 					success = true;
 				}
+			}
+			else if (read_ok && !this->wfr && !this->cancel) {
+				// no boot-up message was received after the reset
+				warn_old_bootloader();
+			}
+			else {
+				// cancelled, the file couldn't be read, or the device was not reset
 			}
 			free(data);
 		}
