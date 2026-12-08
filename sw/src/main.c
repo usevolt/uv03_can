@@ -152,6 +152,7 @@ void task_step(void *ptr) {
 	// wait until mutex is locked
 	uv_mutex_lock(&task->mutex);
 	// this task has now execution order
+	task->started = true;
 	task->step(&dev);
 	// task finished, unlock mutex and delete the task
 	uv_mutex_unlock(&task->mutex);
@@ -175,6 +176,7 @@ void add_task(void (*step_callback)(void*)) {
 	uv_mutex_init(&task.mutex);
 	uv_mutex_lock(&task.mutex);
 	task.step = step_callback;
+	task.started = false;
 	uv_vector_push_back(&this->tasks, &task);
 }
 
@@ -182,10 +184,14 @@ void add_task(void (*step_callback)(void*)) {
 void step(void *me) {
 	// cycle trough tasks and give each of them execution turn
 	for (int i = 0; i < uv_vector_size(&this->tasks); i++) {
-		uv_mutex_unlock(&((task_st*) uv_vector_at(&this->tasks, i))->mutex);
-		uv_rtos_task_delay(1);
+		task_st *task = (task_st*) uv_vector_at(&this->tasks, i);
+		uv_mutex_unlock(&task->mutex);
+		// taking the mutex back before the task has got it would skip the task
+		while (!task->started) {
+			uv_rtos_task_delay(1);
+		}
 		// wait until task mutex can be locked again, task should now be finished
-		uv_mutex_lock(&((task_st*) uv_vector_at(&this->tasks, i))->mutex);
+		uv_mutex_lock(&task->mutex);
 	}
 
 	// every command has now run. --sim leaves its simulators running: stay alive

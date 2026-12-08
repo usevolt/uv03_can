@@ -111,6 +111,8 @@ extern bool log_line_live;
 #define TASKS_LEN	5
 typedef struct {
 	uv_mutex_st mutex;
+	// set by the task once it has got its turn
+	volatile bool started;
 	void (*step)(void*);
 } task_st;
 
