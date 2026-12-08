@@ -666,6 +666,11 @@ bool fleet_step(void) {
 	if (remoteui_win_is_open() && fleet_ui_is_active()) {
 		remoteui_win_set_link_age(mqtt_get_dev_age_s((uint8_t) ui_fleet,
 				(uint8_t) ui_dev));
+		uint8_t kind = 0;
+		uint32_t id = 0;
+		bool rx = mqtt_dev_get_asset_rx((uint8_t) ui_fleet, (uint8_t) ui_dev,
+				&kind, &id);
+		remoteui_win_set_asset_rx(rx, kind, id);
 	}
 	else {
 	}

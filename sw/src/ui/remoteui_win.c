@@ -314,6 +314,10 @@ static devfont_st devfonts[DEVFONT_COUNT];
 /// screen that has settled fill in while the operator is still looking at it.
 #define ASSET_IDLE_STEPS	25
 
+/// @brief: How many images are waited for at a time, one fewer than the device
+/// remembers requests so that there is always room for a font
+#define ASSET_REQ_MAX		3
+
 /// @brief: Steps since anything was last heard from the device. The idle fetch
 /// below is the one thing here that speaks without being spoken to, so it waits
 /// for a gap rather than adding to whatever is already in flight.
@@ -446,9 +450,20 @@ typedef struct devbitmap_st {
 	// again would get the same answer, so the idle fetch leaves it alone.
 	bool refused;
 	uint16_t retry;
+	// the screen it was last drawn on
+	uint32_t screen;
 } devbitmap_st;
 
 static devbitmap_st *devbitmaps;
+
+// counts the screens drawn, to tell the images on the current one from those of
+// the screens left behind
+static uint32_t screen;
+
+// the asset arriving right now, see remoteui_win_set_asset_rx()
+static bool asset_rx_active;
+static uint8_t asset_rx_kind;
+static uint32_t asset_rx_id;
 
 
 /// @brief: Finds a device image by id, or NULL.
@@ -456,6 +471,36 @@ static devbitmap_st *devbitmap_find(uint32_t id) {
 	devbitmap_st *ret = devbitmaps;
 	while ((ret != NULL) && (ret->id != id)) {
 		ret = ret->next;
+	}
+	return ret;
+}
+
+
+/// @brief: True when image *b* is to be asked for now.
+///
+/// The device remembers four requests, of fonts as well, and sends the assets
+/// one at a time. What is asked for beyond that pushes the earlier requests out,
+/// and an image asked for again while it is on its way is sent twice.
+static bool devbitmap_wanted(const devbitmap_st *b) {
+	bool ret = false;
+	if (b->missing && !b->refused && (b->retry == 0) &&
+			(asset_req_callb != NULL) &&
+			!(asset_rx_active && (asset_rx_kind == UV_UI_REMOTE_ASSET_KIND_BITMAP) &&
+					(asset_rx_id == b->id))) {
+		uint8_t asked = 0;
+		for (devbitmap_st *i = devbitmaps; i != NULL; i = i->next) {
+			// the screen drawn before this one counts too: this may be in the
+			// middle of drawing the same one again
+			if (i->missing && !i->refused && (i->retry > 0) &&
+					((screen - i->screen) <= 1u)) {
+				asked++;
+			}
+			else {
+			}
+		}
+		ret = (asked < ASSET_REQ_MAX);
+	}
+	else {
 	}
 	return ret;
 }
@@ -890,6 +935,7 @@ static void render(const uint8_t *p, uint32_t len) {
 
 		switch (op) {
 		case UV_UI_REMOTE_OP_FRAME_BEGIN:
+			screen++;
 			if (left < 5) { ok = false; break; }
 			{
 				uint32_t c = rd32(&p[i + 1]);
@@ -1081,23 +1127,28 @@ static void render(const uint8_t *p, uint32_t len) {
 				// time is up to the device - it redraws to serve it - so the
 				// idle fetch in remoteui_win_step() carries on from here for
 				// whatever this screen did not get.
-				if ((b == NULL) && (asset_req_callb != NULL)) {
+				if (b == NULL) {
 					b = calloc(1, sizeof(*b));
 					if (b != NULL) {
 						b->id = bid;
 						b->missing = true;
 						b->next = devbitmaps;
 						devbitmaps = b;
+					}
+					else {
+					}
+				}
+				else {
+				}
+				if (b != NULL) {
+					b->screen = screen;
+					if (devbitmap_wanted(b)) {
 						asset_req_callb(UV_UI_REMOTE_ASSET_KIND_BITMAP, bid,
 								asset_req_user);
 						b->retry = DEVFONT_RETRY_STEPS;
 					}
-				}
-				else if ((b != NULL) && b->missing && !b->refused &&
-						(b->retry == 0) && (asset_req_callb != NULL)) {
-					asset_req_callb(UV_UI_REMOTE_ASSET_KIND_BITMAP, bid,
-							asset_req_user);
-					b->retry = DEVFONT_RETRY_STEPS;
+					else {
+					}
 				}
 				else {
 				}
@@ -1185,6 +1236,7 @@ bool remoteui_win_open(const char *title, uint16_t width, uint16_t height) {
 	link_stale = false;
 	link_age_s = 0;
 	stale_shown_s = 0;
+	asset_rx_active = false;
 	// the first screen is on its way: nothing to fetch behind its back yet
 	quiet_steps = 0;
 
@@ -1221,6 +1273,13 @@ void remoteui_win_set_asset_request_callb(remoteui_asset_req_t callb,
 		void *user) {
 	asset_req_callb = callb;
 	asset_req_user = user;
+}
+
+
+void remoteui_win_set_asset_rx(bool active, uint8_t kind, uint32_t id) {
+	asset_rx_active = active;
+	asset_rx_kind = kind;
+	asset_rx_id = id;
 }
 
 
@@ -1262,7 +1321,10 @@ void remoteui_win_asset_received(uint8_t kind, uint32_t id,
 				devbitmaps = b;
 			}
 		}
-		if (b != NULL) {
+		if ((b != NULL) && (b->tex != 0)) {
+			// held already: a request made twice, answered twice
+		}
+		else if (b != NULL) {
 			b->retry = 0;
 			int w = 0;
 			int h = 0;
@@ -1591,13 +1653,14 @@ static void assets_fetch_idle(void) {
 	}
 	for (devbitmap_st *b = devbitmaps; (b != NULL) && (want == NULL);
 			b = b->next) {
-		if (b->missing && !b->refused && (b->retry == 0)) {
+		// the device can only serve what it is drawing
+		if ((b->screen == screen) && devbitmap_wanted(b)) {
 			want = b;
 		}
 		else {
 		}
 	}
-	if ((want != NULL) && (asset_req_callb != NULL)) {
+	if (want != NULL) {
 		asset_req_callb(UV_UI_REMOTE_ASSET_KIND_BITMAP, want->id,
 				asset_req_user);
 		want->retry = DEVFONT_RETRY_STEPS;
@@ -1614,14 +1677,16 @@ void remoteui_win_step(void) {
 		// count down the wait for an answer about a font, so a request that was
 		// lost is made again rather than leaving that font guessed at forever
 		for (uint16_t i = 0; i < DEVFONT_COUNT; i++) {
-			if (devfonts[i].retry > 0) {
+			if ((devfonts[i].retry > 0) && !asset_rx_active) {
 				devfonts[i].retry--;
 			}
 			else {
 			}
 		}
 		for (devbitmap_st *b = devbitmaps; b != NULL; b = b->next) {
-			if (b->retry > 0) {
+			// what is asked for waits for its turn behind what is arriving
+			if ((b->retry > 0) &&
+					(!asset_rx_active || (b->screen != screen))) {
 				b->retry--;
 			}
 			else {

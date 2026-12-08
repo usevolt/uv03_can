@@ -105,6 +105,12 @@ void remoteui_win_asset_received(uint8_t kind, uint32_t id,
 void remoteui_win_set_link_age(uint32_t seconds);
 
 
+/// @brief: Tells the view whether an asset is arriving from the device right
+/// now, and which. It is not asked for again meanwhile, and neither are the ones
+/// waiting for their turn behind it. Call every UI cycle.
+void remoteui_win_set_asset_rx(bool active, uint8_t kind, uint32_t id);
+
+
 /// @brief: Pumps the window. Must be called every UI cycle; it is what notices
 /// the user closing the window from its title bar.
 void remoteui_win_step(void);
