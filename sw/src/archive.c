@@ -118,6 +118,12 @@ bool archive_remove_file(const char *archive, const char *dir,
 }
 
 
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)
+// unistd.h declares this only with _GNU_SOURCE
+extern pid_t _Fork(void);
+#endif
+
+
 void archive_rmtree(const char *dir) {
 	if ((dir != NULL) && (strlen(dir) != 0)) {
 #if CONFIG_TARGET_WIN
@@ -131,10 +137,15 @@ void archive_rmtree(const char *dir) {
 		// signal handler that cleans up on Ctrl-C and on the UI window closing,
 		// and system() is not async-signal-safe - it can deadlock on the glibc
 		// lock held by whichever thread the signal interrupted, leaving a program
-		// that prints "cleaning up" and never ends. fork(), execv() and waitpid()
-		// are all async-signal-safe, and with no shell in between there is no
-		// quoting to get wrong either.
+		// that prints "cleaning up" and never ends. fork() is no better: glibc's
+		// takes the malloc and stdio locks. _Fork() takes none, and it, execv()
+		// and waitpid() are all async-signal-safe. With no shell in between there
+		// is no quoting to get wrong either.
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)
+		pid_t pid = _Fork();
+#else
 		pid_t pid = fork();
+#endif
 		if (pid == 0) {
 			char *argv[] = { "rm", "-rf", "--", (char*) dir, NULL };
 			execv("/bin/rm", argv);

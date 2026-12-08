@@ -252,10 +252,22 @@ static void cleanup_signal_callb(int signum) {
 	// cleanup blocks on, the process is gone CLEANUP_DEADLINE_S seconds from
 	// here. Stopping the tick also stops the task switching that would otherwise
 	// re-enter the scheduler from inside this handler; nothing below needs it.
-	// signal() and setitimer() are both async-signal-safe.
-	signal(SIGALRM, SIG_DFL);
+	// All the calls are async-signal-safe.
+	//
+	// SIGALRM is ignored first, which also discards a tick already pending: with
+	// the default action that one would end the process before the cleanup.
+	signal(SIGALRM, SIG_IGN);
 	struct itimerval deadline = { { 0, 0 }, { CLEANUP_DEADLINE_S, 0 } };
 	setitimer(ITIMER_REAL, &deadline, NULL);
+	signal(SIGALRM, SIG_DFL);
+	// This usually runs on the main thread, where the FreeRTOS port blocks every
+	// signal but SIGINT, as it does on every task but the running one - and on
+	// that one too while it has interrupts disabled. The deadline needs a thread
+	// which takes it no matter what the others are stuck on: this one.
+	sigset_t alarm_set;
+	sigemptyset(&alarm_set);
+	sigaddset(&alarm_set, SIGALRM);
+	pthread_sigmask(SIG_UNBLOCK, &alarm_set, NULL);
 
 	simrun_kill_all();
 	system_remove_tmpdirs();
