@@ -31,6 +31,9 @@
 /// our own fixed temp paths. It is also what keeps credentials out of the
 /// process arguments, where any other user on the machine could read them.
 ///
+/// The web and Windows builds run no curl: they read the same config and make
+/// the requests with the browser's fetch and with WinHTTP.
+///
 /// Redirects are deliberately not followed: a request may carry credentials,
 /// and following a redirect would hand them to wherever the answer points.
 

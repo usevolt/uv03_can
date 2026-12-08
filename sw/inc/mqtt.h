@@ -49,8 +49,7 @@
 /// (once per UI cycle) to pump the client. This deliberately avoids libmosquitto's
 /// own network thread, which would live outside the FreeRTOS POSIX scheduler.
 ///
-/// Linux only - there is no mingw build of libmosquitto here. On Windows every
-/// call is a no-op and mqtt_is_supported() returns false.
+/// On Windows libmosquitto is linked in statically, see thirdparty_win/build.sh.
 
 
 /// @brief: TLS port the broker listens on (mosquitto.conf "listener 8883").
@@ -391,6 +390,11 @@ bool mqtt_dev_send_can(uint8_t fleet_index, uint8_t dev_index,
 /// @return: false when the device has not reported any yet.
 bool mqtt_get_dev_can_stats(uint8_t fleet_index, uint8_t dev_index,
 		remote_can_stats_st *dest);
+
+/// @brief: Returns true while a device is sending an asset, with which one it is
+bool mqtt_dev_get_asset_rx(uint8_t fleet_index, uint8_t dev_index,
+		uint8_t *kind, uint32_t *id);
+
 
 /// @brief: Asks a device for the asset (*kind*, *id*) it is drawing with but
 /// this end does not have. The answer arrives at the callback above.

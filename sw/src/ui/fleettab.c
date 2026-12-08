@@ -202,7 +202,7 @@ void fleettab_show(uv_uitabwindow_st *tabwin) {
 
 	if (!mqtt_is_supported()) {
 		build_placeholder(tabwin, "The fleet view needs an MQTT connection, "
-				"which is not available in the Windows build.",
+				"which is not available in this build.",
 				rest_y, rest_h, cbb);
 	}
 	else if (!mqtt_is_connected()) {

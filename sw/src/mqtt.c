@@ -23,21 +23,6 @@
 #include <time.h>
 
 
-// The real client is built on libmosquitto. That is always available on Linux; on
-// Windows the apt mingw toolchain ships no libmosquitto (and no OpenSSL for its
-// TLS backend), so the Fleet-tab connection is only compiled in once a mingw
-// libmosquitto has been staged into thirdparty_win/ and the build opts in with
-// -DMOSQUITTO_WIN (make win MOSQUITTO=1). Otherwise the Windows build gets the
-// stub at the bottom of this file, so it still links.
-#if !CONFIG_TARGET_WIN || defined(MOSQUITTO_WIN)
-#define MQTT_ENABLED 1
-#else
-#define MQTT_ENABLED 0
-#endif
-
-
-#if MQTT_ENABLED
-
 #include <mosquitto.h>
 #include <uv_rtos.h>
 #include <errno.h>
@@ -116,6 +101,10 @@ typedef struct {
 	// size the device says the asset is, since that is not known until its
 	// first chunk arrives, and freed as soon as it has been handed on.
 	uint8_t *asset_buf;
+	// the first chunk has been seen, so the rest of these are about it
+	bool asset_started;
+	// tick count of the latest chunk
+	uint32_t asset_tick;
 	uint32_t asset_len;
 	uint32_t asset_total;
 	uint8_t asset_kind;
@@ -147,6 +136,9 @@ static char ca_path[1024];
 // thread (mqtt_step() runs the callbacks, the getters read them).
 static mqtt_fleet_st fleets[MQTT_MAX_FLEETS];
 static uint8_t fleet_count;
+
+// Messages received, for mqtt_step()
+static uint32_t rx_total;
 
 // Set whenever the state or the tree changed, cleared by mqtt_poll_changed().
 static bool changed;
@@ -316,6 +308,10 @@ static bool dev_is_ignored(const char *fleet, const char *dev) {
 /// hundred bytes and an image a few tens of kilobytes; anything beyond this is
 /// a stream out of step, not an asset.
 #define ASSET_MAX			(512u * 1024u)
+
+/// @brief: How long after its latest chunk an asset is still taken to be on its
+/// way
+#define ASSET_RX_TIMEOUT_MS	1500
 
 static mqtt_asset_callb_t asset_callb;
 static void *asset_user;
@@ -670,6 +666,7 @@ static void asset_chunk(mqtt_dev_st *d, const uint8_t *msg, uint8_t len,
 		d->asset_buf = NULL;
 		d->asset_len = 0;
 		d->asset_total = 0;
+		d->asset_started = (chunk_len >= UV_UI_REMOTE_ASSET_HDR_LEN);
 		if (chunk_len >= UV_UI_REMOTE_ASSET_HDR_LEN) {
 			d->asset_kind = p[0];
 			d->asset_id = (uint32_t) p[1] | ((uint32_t) p[2] << 8) |
@@ -688,6 +685,8 @@ static void asset_chunk(mqtt_dev_st *d, const uint8_t *msg, uint8_t len,
 		}
 	}
 
+	d->asset_tick = xTaskGetTickCount();
+
 	if ((d->asset_buf != NULL) &&
 			((d->asset_len + chunk_len) <= d->asset_total)) {
 		memcpy(&d->asset_buf[d->asset_len], p, chunk_len);
@@ -695,13 +694,22 @@ static void asset_chunk(mqtt_dev_st *d, const uint8_t *msg, uint8_t len,
 	}
 
 	if ((flags & REMOTE_UI_FLAG_FRAME_END) != 0) {
-		if (asset_callb != NULL) {
+		bool refused = (d->asset_total == 0) || (d->asset_total > ASSET_MAX);
+		if (!d->asset_started ||
+				(!refused && (d->asset_len != d->asset_total))) {
+			// Chunks of it were lost on the way. Nothing is said of it: it is
+			// still missing, and will be asked for again.
+		}
+		else if (asset_callb != NULL) {
 			// a zero length is the "cannot serve it" answer, and is reported as
 			// such rather than swallowed. Handed to the UI thread, which is
 			// what decodes it into a font or a bitmap.
 			ui_event_push(MQTT_UI_EVENT_ASSET, fleet_index, dev_index,
 					d->asset_kind, d->asset_id, d->asset_buf, d->asset_len);
 		}
+		else {
+		}
+		d->asset_started = false;
 		free(d->asset_buf);
 		d->asset_buf = NULL;
 		d->asset_len = 0;
@@ -960,6 +968,7 @@ static void on_disconnect(struct mosquitto *m, void *obj, int rc) {
 
 static void on_message(struct mosquitto *m, void *obj,
 		const struct mosquitto_message *msg) {
+	rx_total++;
 	(void) m;
 	(void) obj;
 	// Runs on the pump task: everything it touches of the device tree is shared
@@ -1228,6 +1237,8 @@ static void mqtt_disconnect_locked(void) {
 /// message per cycle, is what makes the sink keep up; the bound is what keeps
 /// a flood from holding the UI.
 #define MQTT_LOOP_MAX_PASSES	64
+// consecutive passes without a message after which the Windows build stops
+#define MQTT_LOOP_IDLE_PASSES	4
 
 // Guards the mosquitto handle between the UI thread, which pumps it in
 // mqtt_step(), and the Settings tab's connect task, which creates it in
@@ -1330,10 +1341,26 @@ void mqtt_step(void) {
 		// pump from the moment the async connect was started: the loop is what
 		// carries it through the handshake and then delivers the CONNACK
 		if (mosq != NULL) {
+#if CONFIG_TARGET_WIN
+			uint8_t idle = 0;
+#endif
 			for (uint8_t i = 0; i < MQTT_LOOP_MAX_PASSES; i++) {
+#if CONFIG_TARGET_WIN
+				// A pass is costly on Windows, where all the tasks share one
+				// processor core as well: stop when nothing is arriving.
+				uint32_t prev_count = rx_total;
+#endif
 				int rc = mosquitto_loop(mosq, 0, 1);
 				if (rc == MOSQ_ERR_SUCCESS) {
 					// there may be more waiting; keep going until the bound
+#if CONFIG_TARGET_WIN
+					idle = (rx_total == prev_count) ? (idle + 1) : 0;
+					if (idle >= MQTT_LOOP_IDLE_PASSES) {
+						break;
+					}
+					else {
+					}
+#endif
 				}
 				else if (rc == MOSQ_ERR_NO_CONN) {
 					break;
@@ -1540,114 +1567,6 @@ bool mqtt_poll_changed(void) {
 	return ret;
 }
 
-
-#else /* !MQTT_ENABLED */
-
-
-// No libmosquitto in this build (Windows without a staged mingw libmosquitto):
-// the Fleet tab's broker connection is unavailable. Every entry point is a stub
-// so the UI compiles and can report the limitation.
-
-bool mqtt_is_supported(void) {
-	return false;
-}
-
-bool mqtt_connect(const char *host, const char *username,
-		const char *password) {
-	(void) host;
-	(void) username;
-	(void) password;
-	return false;
-}
-
-void mqtt_add_fleet(const char *name) {
-	(void) name;
-}
-
-void mqtt_disconnect(void) {
-}
-
-void mqtt_step(void) {
-}
-
-void mqtt_start_pump(void) {
-}
-
-void mqtt_ui_step(void) {
-}
-
-mqtt_state_e mqtt_get_state(void) {
-	return MQTT_STATE_DISCONNECTED;
-}
-
-bool mqtt_is_connected(void) {
-	return false;
-}
-
-const char *mqtt_get_error(void) {
-	return "This build has no MQTT support (libmosquitto was not linked in).";
-}
-
-const char *mqtt_get_host(void) {
-	return "";
-}
-
-uint8_t mqtt_get_fleet_count(void) {
-	return 0;
-}
-
-const char *mqtt_get_fleet_name(uint8_t index) {
-	(void) index;
-	return "";
-}
-
-uint8_t mqtt_get_dev_count(uint8_t fleet_index) {
-	(void) fleet_index;
-	return 0;
-}
-
-const char *mqtt_get_dev_name(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return "";
-}
-
-uint32_t mqtt_get_dev_msg_count(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return 0;
-}
-
-bool mqtt_get_dev_online(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return false;
-}
-
-
-uint8_t mqtt_get_online_count(uint8_t fleet_index) {
-	(void) fleet_index;
-	return 0;
-}
-
-
-uint32_t mqtt_get_dev_age_s(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return 0;
-}
-
-bool mqtt_poll_changed(void) {
-	return false;
-}
-
-
-#endif
-
-
-// --- device detail and control ----------------------------------------------
-
-#if MQTT_ENABLED
 
 /// @brief: Bounds-checked lookup used by every getter below.
 static mqtt_dev_st *dev_at(uint8_t fleet_index, uint8_t dev_index) {
@@ -2071,6 +1990,25 @@ bool mqtt_get_dev_can_stats(uint8_t fleet_index, uint8_t dev_index,
 }
 
 
+bool mqtt_dev_get_asset_rx(uint8_t fleet_index, uint8_t dev_index,
+		uint8_t *kind, uint32_t *id) {
+	bool ret = false;
+	tree_lock_take();
+	mqtt_dev_st *d = dev_at(fleet_index, dev_index);
+	if ((d != NULL) && d->asset_started &&
+			((uint32_t) (xTaskGetTickCount() - d->asset_tick) <
+					pdMS_TO_TICKS(ASSET_RX_TIMEOUT_MS))) {
+		*kind = d->asset_kind;
+		*id = d->asset_id;
+		ret = true;
+	}
+	else {
+	}
+	tree_lock_give();
+	return ret;
+}
+
+
 bool mqtt_dev_request_asset(uint8_t fleet_index, uint8_t dev_index,
 		uint8_t kind, uint32_t id) {
 	mqtt_dev_st *d = dev_at(fleet_index, dev_index);
@@ -2193,184 +2131,3 @@ bool mqtt_dev_get_ui_active(uint8_t fleet_index, uint8_t dev_index) {
 	mqtt_dev_st *d = dev_at(fleet_index, dev_index);
 	return (d != NULL) ? d->ui_active : false;
 }
-
-
-#else /* !MQTT_ENABLED: no broker connection, so there is no device to talk to */
-
-bool mqtt_remove_dev(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return false;
-}
-
-const char *mqtt_get_dev_devname(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return "";
-}
-
-
-const char *mqtt_get_dev_ident(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return "";
-}
-
-
-bool mqtt_get_dev_ident_known(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return false;
-}
-
-uint32_t mqtt_get_dev_uptime_s(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return 0;
-}
-
-uint8_t mqtt_get_dev_features(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return 0;
-}
-
-uint8_t mqtt_get_dev_state(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return 0;
-}
-
-bool mqtt_get_dev_ui_size(uint8_t fleet_index, uint8_t dev_index,
-		uint16_t *width, uint16_t *height) {
-	(void) fleet_index;
-	(void) dev_index;
-	(void) width;
-	(void) height;
-	return false;
-}
-
-bool mqtt_dev_set_features(uint8_t fleet_index, uint8_t dev_index,
-		uint8_t features) {
-	(void) fleet_index;
-	(void) dev_index;
-	(void) features;
-	return false;
-}
-
-bool mqtt_dev_release_can_from_signal(uint8_t fleet_index,
-		uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return false;
-}
-
-void mqtt_set_ui_frame_callb(mqtt_ui_frame_callb_t callb, void *user) {
-	(void) callb;
-	(void) user;
-}
-
-void mqtt_set_asset_callb(mqtt_asset_callb_t callb, void *user) {
-	(void) callb;
-	(void) user;
-}
-
-void mqtt_set_close_callb(mqtt_close_callb_t callb, void *user) {
-	(void) callb;
-	(void) user;
-}
-
-void mqtt_set_can_callb(mqtt_can_callb_t callb, void *user) {
-	(void) callb;
-	(void) user;
-}
-
-bool mqtt_dev_set_can_active(uint8_t fleet_index, uint8_t dev_index,
-		bool active, bool sdo_only) {
-	(void) fleet_index;
-	(void) dev_index;
-	(void) active;
-	(void) sdo_only;
-	return false;
-}
-
-bool mqtt_dev_get_can_active(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return false;
-}
-
-bool mqtt_dev_send_rxclear(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return false;
-}
-
-bool mqtt_dev_send_rxconf(uint8_t fleet_index, uint8_t dev_index,
-		uint32_t id, uint32_t mask, uv_can_msg_types_e type) {
-	(void) fleet_index;
-	(void) dev_index;
-	(void) id;
-	(void) mask;
-	(void) type;
-	return false;
-}
-
-bool mqtt_dev_send_rxdone(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return false;
-}
-
-bool mqtt_dev_send_can(uint8_t fleet_index, uint8_t dev_index,
-		const uv_can_msg_st *msg) {
-	(void) fleet_index;
-	(void) dev_index;
-	(void) msg;
-	return false;
-}
-
-bool mqtt_get_dev_can_stats(uint8_t fleet_index, uint8_t dev_index,
-		remote_can_stats_st *dest) {
-	(void) fleet_index;
-	(void) dev_index;
-	(void) dest;
-	return false;
-}
-
-bool mqtt_dev_request_asset(uint8_t fleet_index, uint8_t dev_index,
-		uint8_t kind, uint32_t id) {
-	(void) fleet_index;
-	(void) dev_index;
-	(void) kind;
-	(void) id;
-	return false;
-}
-
-bool mqtt_dev_send_input(uint8_t fleet_index, uint8_t dev_index,
-		uint8_t action, int16_t x, int16_t y, int16_t scroll, char key) {
-	(void) fleet_index;
-	(void) dev_index;
-	(void) action;
-	(void) x;
-	(void) y;
-	(void) scroll;
-	(void) key;
-	return false;
-}
-
-bool mqtt_dev_set_ui_active(uint8_t fleet_index, uint8_t dev_index,
-		bool active) {
-	(void) fleet_index;
-	(void) dev_index;
-	(void) active;
-	return false;
-}
-
-bool mqtt_dev_get_ui_active(uint8_t fleet_index, uint8_t dev_index) {
-	(void) fleet_index;
-	(void) dev_index;
-	return false;
-}
-
-#endif /* MQTT_ENABLED */

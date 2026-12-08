@@ -840,12 +840,15 @@ static void ui_task(void *ptr) {
 	uvui_exec();
 }
 
-#if !CONFIG_TARGET_WIN
 /// @brief: Seconds since some fixed point, for timing the steps below.
 static double sf_now(void) {
+#if CONFIG_TARGET_WIN
+	return (double) GetTickCount64() / 1e3;
+#else
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (double) ts.tv_sec + (double) ts.tv_nsec / 1e9;
+#endif
 }
 
 
@@ -911,16 +914,11 @@ static void serverfiles_task(void *ptr) {
 	printf("\ntotal %.2f s\n", t2 - t0);
 	fflush(stdout);
 }
-#endif
 
 
 bool cmd_serverfiles(const char *arg) {
 	(void) arg;
-#if !CONFIG_TARGET_WIN
 	add_task(&serverfiles_task);
-#else
-	printf("Listing the server files is not wired up on the Windows build.\n");
-#endif
 	return true;
 }
 

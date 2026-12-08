@@ -81,19 +81,12 @@ PLATFORM_CFLAGS := -I"thirdparty_win/include" -DCONFIG_UI_OPENGL=1 -DGLEW_STATIC
 # used by the FreeRTOS Win32 port for its tick) and the OpenGL UI stack.
 PLATFORM_LIBS := $(PLATFORM_SRCDIR)/PCANBasic.dll -lwinmm \
 				-L"thirdparty_win/lib" -lglfw3 -lfreetype -lopengl32 -lgdi32 -lcomdlg32
-# MQTT (the Fleet tab) needs a mingw-built libmosquitto plus its TLS backend
-# (OpenSSL) staged into thirdparty_win/{include,lib} - the apt mingw toolchain
-# ships neither. Until they are staged the Fleet tab's broker connection is
-# stubbed out (src/mqtt.c). Once the libs are in place, opt in with
-#   make win MOSQUITTO=1
-# which defines MOSQUITTO_WIN (compiling in the real client) and links it. The
-# extra Windows system libs are what static OpenSSL + winsock pull in; drop
-# -lssl -lcrypto and add the OpenSSL DLLs beside uvcan.exe instead if linking a
-# DLL-import libmosquitto (see the Windows MQTT notes).
-ifeq ($(MOSQUITTO),1)
-PLATFORM_CFLAGS += -DMOSQUITTO_WIN=1
+# MQTT (the Fleet tab): the static libmosquitto and OpenSSL which
+# thirdparty_win/build.sh builds, and the Windows libraries those need.
+PLATFORM_CFLAGS += -DLIBMOSQUITTO_STATIC
 PLATFORM_LIBS += -lmosquitto -lssl -lcrypto -lws2_32 -lcrypt32 -lbcrypt
-endif
+# HTTP (src/http.c)
+PLATFORM_LIBS += -lwinhttp
 # The OpenGL UI backend + PNG decoder live in src_linux (they are portable,
 # pure GLFW/GLEW/FreeType); GLEW is compiled straight from its amalgamated
 # source. These are added individually so the rest of src_linux is excluded.
@@ -161,8 +154,7 @@ PLATFORM_SRCDIR := hal/uv_hal/src_linux
 PLATFORM_PORTDIR := hal/uv_hal/freertos/portable/ThirdParty/GCC/Posix
 PLATFORM_PORTSRCDIRS := $(PLATFORM_PORTDIR) $(PLATFORM_PORTDIR)/utils
 PLATFORM_INCLUDEDIRS := -I"$(PLATFORM_PORTDIR)" -I"$(PLATFORM_PORTDIR)/utils"
-# libmosquitto is the MQTT client used by the Fleet tab (src/mqtt.c). It has no
-# mingw build here, so the Fleet tab's broker connection is Linux-only.
+# libmosquitto is the MQTT client used by the Fleet tab (src/mqtt.c).
 PLATFORM_CFLAGS := $(shell pkg-config --cflags ncurses glfw3 glew gl freetype2 libmosquitto) -pthread -DCONFIG_UI_OPENGL=1
 PLATFORM_LIBS := -pthread -lncurses -lreadline $(shell pkg-config --libs glfw3 glew gl freetype2 libmosquitto) -lm
 # On Linux the UI backend + PNG decoder are compiled as part of src_linux.

@@ -21,15 +21,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-
-#if !CONFIG_TARGET_WIN
-
 #include <unistd.h>
 #include <errno.h>
 #include <sys/types.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <strings.h>
 #include <ctype.h>
 #include <uv_rtos.h>
@@ -1427,116 +1422,3 @@ void remotefiles_logout(void) {
 	// hand the next caller stale files under credentials that no longer apply.
 	rf_forget_all();
 }
-
-
-#else /* CONFIG_TARGET_WIN: not wired up on the Windows build yet */
-
-
-bool remotefiles_is_logged_in(void) {
-	return false;
-}
-
-bool remotefiles_login_is_running(void) {
-	return false;
-}
-
-void remotefiles_logout(void) {
-}
-
-uint8_t remotefiles_get_fleet_count(void) {
-	return 0;
-}
-
-const char *remotefiles_get_fleet(uint8_t index) {
-	(void) index;
-	return "";
-}
-
-bool remotefiles_login(const char *url, const char *username,
-		const char *password, char *err, unsigned int err_len) {
-	(void) url;
-	(void) username;
-	(void) password;
-	if ((err != NULL) && (err_len > 0)) {
-		strncpy(err, "The server file browser is not available in the Windows "
-				"build yet.", err_len - 1);
-		err[err_len - 1] = '\0';
-	}
-	return false;
-}
-
-bool remotefiles_list_fleet(uint8_t fleet, char *err, unsigned int err_len) {
-	(void) fleet;
-	(void) err;
-	(void) err_len;
-	return false;
-}
-
-void remotefiles_list_fleet_async(uint8_t fleet) {
-	(void) fleet;
-}
-
-remotefiles_fleet_state_e remotefiles_get_fleet_state(uint8_t fleet,
-		char *err, unsigned int err_len) {
-	(void) fleet;
-	(void) err;
-	(void) err_len;
-	return REMOTEFILES_FLEET_FAILED;
-}
-
-bool remotefiles_fleet_is_indexed(uint8_t fleet) {
-	(void) fleet;
-	return false;
-}
-
-void remotefiles_forget_lists(void) {
-}
-
-uint16_t remotefiles_get_product_count(uint8_t fleet) {
-	(void) fleet;
-	return 0;
-}
-
-const remotefiles_product_st *remotefiles_get_product(uint8_t fleet,
-		uint16_t index) {
-	(void) fleet;
-	(void) index;
-	return NULL;
-}
-
-void remotefiles_download_async(const char *path, const char *dest_path,
-		uint64_t size) {
-	(void) path;
-	(void) dest_path;
-	(void) size;
-}
-
-bool remotefiles_download_is_finished(void) {
-	return true;
-}
-
-bool remotefiles_download_result(char *dest, unsigned int dest_len,
-		char *err, unsigned int err_len) {
-	if ((dest != NULL) && (dest_len > 0)) {
-		dest[0] = '\0';
-	}
-	if ((err != NULL) && (err_len > 0)) {
-		strncpy(err, "The server file browser is not available in the Windows "
-				"build yet.", err_len - 1);
-		err[err_len - 1] = '\0';
-	}
-	return false;
-}
-
-bool remotefiles_download(const char *path, const char *dest_path,
-		uint64_t size, char *err, unsigned int err_len) {
-	(void) path;
-	(void) dest_path;
-	(void) size;
-	(void) err;
-	(void) err_len;
-	return false;
-}
-
-
-#endif

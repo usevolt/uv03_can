@@ -128,6 +128,8 @@ authenticated file panel) and `selfupdate.c` (the public, unauthenticated
 updater). Every request is made through a curl **config file** rather than a
 command line, so nothing user- or server-supplied reaches a shell and no
 credentials appear in the process arguments. Redirects are never followed.
+The Windows and web builds run no curl: they read the same config and make the
+requests with WinHTTP and `fetch()`.
 Each run gets config and status files of its own (`http_call_tag()`), because
 requests are made from several tasks at once.
 
@@ -152,6 +154,15 @@ background task (`remotefiles_list_fleet_async()`), and the tab reads
   the products, so no fleet's array may move while it is READY.
 - `--serverfiles` lists every fleet the same way and prints for each whether
   it came from the index or the walk, with the time it took.
+
+## Windows build
+
+`make win` cross-compiles `uvcan.exe` with mingw-w64 (it shares `release/` with
+the other targets: `make clean` in between). The static libraries it links are
+in `thirdparty_win/`, built by `thirdparty_win/build.sh`: GLFW, FreeType, and
+libmosquitto with OpenSSL for the Fleet tab's broker connection. The file server
+is reached with WinHTTP (`src/http.c`), on a native thread which the calling
+task polls. There is no SocketCAN, so no Remote CAN and no virtual CAN buses.
 
 ## Web browser build
 
