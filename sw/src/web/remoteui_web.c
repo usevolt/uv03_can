@@ -357,8 +357,9 @@ EM_JS(void, js_rui_circle, (double x, double y, double rad), {
 });
 
 // *pts* is x, y int16 pairs, little-endian as on the wire. A polyline of
-// *width* when *width* > 0, else a filled polygon.
-EM_JS(void, js_rui_path, (const uint8_t *pts, int count, int width), {
+// *width* when *width* > 0, else a filled polygon. A non-zero *edge*, which is a
+// uv_ui_strip_type_e, fills the area between the line and that edge of the screen.
+EM_JS(void, js_rui_path, (const uint8_t *pts, int count, int width, int edge), {
 	const ctx = Module.uvremote.ctx;
 	const dv = new DataView(HEAPU8.buffer, pts, count * 4);
 	ctx.beginPath();
@@ -372,7 +373,27 @@ EM_JS(void, js_rui_path, (const uint8_t *pts, int count, int width), {
 			ctx.lineTo(x, y);
 		}
 	}
-	if (width > 0) {
+	if (edge > 0) {
+		const n = (count - 1) * 4;
+		const x0 = dv.getInt16(0, true);
+		const y0 = dv.getInt16(2, true);
+		const x1 = dv.getInt16(n, true);
+		const y1 = dv.getInt16(n + 2, true);
+		// 1: right, 2: left, 3: above, 4: below
+		if (edge > 2) {
+			const ey = (edge === 3) ? 0 : ctx.canvas.height;
+			ctx.lineTo(x1, ey);
+			ctx.lineTo(x0, ey);
+		}
+		else {
+			const ex = (edge === 2) ? 0 : ctx.canvas.width;
+			ctx.lineTo(ex, y1);
+			ctx.lineTo(ex, y0);
+		}
+		ctx.closePath();
+		ctx.fill();
+	}
+	else if (width > 0) {
 		ctx.lineWidth = width;
 		ctx.lineCap = (width > 2) ? 'round' : 'butt';
 		ctx.lineJoin = 'round';
@@ -700,7 +721,7 @@ static void render(const uint8_t *p, uint32_t len) {
 				// the layout the path takes
 				uint16_t width = rd16(&p[i + 9]);
 				js_rui_style(rd32(&p[i + 11]));
-				js_rui_path(&p[i + 1], 2, (width > 0) ? width : 1);
+				js_rui_path(&p[i + 1], 2, (width > 0) ? width : 1, 0);
 			}
 			i += 15;
 			break;
@@ -714,7 +735,9 @@ static void render(const uint8_t *p, uint32_t len) {
 			if (left < (uint32_t) (10 + 4 * count)) { ok = false; break; }
 			if (count > 1) {
 				js_rui_style(c);
-				js_rui_path(&p[i + 10], count, (width > 0) ? width : 1);
+				js_rui_path(&p[i + 10], count, (width > 0) ? width : 1,
+						(p[i + 1] <= UI_STRIP_TYPE_BELOW) ? p[i + 1] :
+								UI_STRIP_TYPE_LINE);
 			}
 			i += 10u + 4u * count;
 			break;
@@ -728,7 +751,7 @@ static void render(const uint8_t *p, uint32_t len) {
 			if (left < (uint32_t) (7 + 4 * count)) { ok = false; break; }
 			if (count > 2) {
 				js_rui_style(c);
-				js_rui_path(&p[i + 7], count, 0);
+				js_rui_path(&p[i + 7], count, 0, 0);
 			}
 			i += 7u + 4u * count;
 			break;

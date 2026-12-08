@@ -940,9 +940,38 @@ static void render(const uint8_t *p, uint32_t len) {
 			if (left < (uint32_t) (10 + 4 * count)) { ok = false; break; }
 			set_color(c);
 			const uint8_t *pts = &p[i + 10];
-			for (uint16_t n = 1; n < count; n++) {
-				fill_line(rds16(&pts[(n - 1) * 4]), rds16(&pts[(n - 1) * 4 + 2]),
-						rds16(&pts[n * 4]), rds16(&pts[n * 4 + 2]), width);
+			uint8_t type = p[i + 1];
+			if (type == UI_STRIP_TYPE_LINE) {
+				for (uint16_t n = 1; n < count; n++) {
+					fill_line(rds16(&pts[(n - 1) * 4]), rds16(&pts[(n - 1) * 4 + 2]),
+							rds16(&pts[n * 4]), rds16(&pts[n * 4 + 2]), width);
+				}
+			}
+			else {
+				// an edge strip fills the area between the line and one edge of
+				// the screen, as in uv_ui_draw_linestrip_impl() of uv_ui_opengl.c
+				glBegin(GL_QUAD_STRIP);
+				for (uint16_t n = 0; n < count; n++) {
+					float px = rds16(&pts[n * 4]);
+					float py = rds16(&pts[n * 4 + 2]);
+					float ex = px;
+					float ey = py;
+					if (type == UI_STRIP_TYPE_ABOVE) {
+						ey = 0.0f;
+					}
+					else if (type == UI_STRIP_TYPE_BELOW) {
+						ey = win_h;
+					}
+					else if (type == UI_STRIP_TYPE_LEFT) {
+						ex = 0.0f;
+					}
+					else {
+						ex = win_w;
+					}
+					glVertex2f(px, py);
+					glVertex2f(ex, ey);
+				}
+				glEnd();
 			}
 			i += 10u + 4u * count;
 			break;
