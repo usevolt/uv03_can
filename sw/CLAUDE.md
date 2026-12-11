@@ -164,6 +164,16 @@ libmosquitto with OpenSSL for the Fleet tab's broker connection. The file server
 is reached with WinHTTP (`src/http.c`), on a native thread which the calling
 task polls. There is no SocketCAN, so no Remote CAN and no virtual CAN buses.
 
+- libmosquitto is patched (`thirdparty_win/mosquitto-win-tls-connect.patch`,
+  applied by `build.sh`): as released it writes the TLS handshake before the
+  non-blocking connect has finished, Windows answers that with WSAENOTCONN,
+  OpenSSL takes it for fatal, and the connect failed as "No error". The patch
+  waits for the socket to become writable and reports a failed connect with
+  its own error.
+- The package ships `PCANBasic.dll` but not PEAK's PCAN-USB driver under it.
+  `src/pcandrv.c` checks for `PCAN_USB.SYS`; when it is missing the UI logs it
+  and offers, in a dialog at start-up, to open PEAK's download page.
+
 ## Web browser build
 
 `make web` builds the Fleet tab for a web browser, into

@@ -30,6 +30,7 @@
 #include "find.h"
 #include "logcap.h"
 #include "selfupdate.h"
+#include "pcandrv.h"
 #include "credentials.h"
 #include "mqtt.h"
 #include "uvstdin.h"
@@ -213,6 +214,7 @@ static void show_active_tab(void);
 static uv_uiobject_ret_e tabwindow_step(void *me, const uint16_t step_ms);
 static color_t tab_dot_color(void *me, uint16_t tab_i);
 static void update_step(void);
+static void pcandrv_step(void);
 static void tabwindow_draw(void *me, const uv_bounding_box_st *pbb);
 static void tabwindow_touch(void *me, uv_touch_st *touch);
 static int16_t tab_dot_space(uint16_t tab_i);
@@ -562,6 +564,10 @@ void uvui_exec(void) {
 		// a newer uvcan found by the start-up check: offer it, whichever main tab
 		// is shown
 		update_step();
+
+		// Windows: the PCAN-USB driver is not installed, so no CAN bus can be
+		// opened; say so and offer the download
+		pcandrv_step();
 
 		// reflect any device that just came online: redraw the tab dots and
 		// refresh the active tab so its state label/dot update too. While an async
@@ -1031,6 +1037,64 @@ static void update_step(void) {
 			printf("Updating uvcan failed: %s\n", err);
 		}
 		fflush(stdout);
+	}
+	else {
+	}
+}
+
+
+// Tells, once at start-up, that the PCAN-USB driver is missing (see
+// pcandrv.h), and opens its download page in the web browser when asked to.
+// The line goes into the log at once; the dialog waits for the account's
+// connect to settle, like update_step()'s, and for the update dialog, so the
+// two are not opened on top of each other.
+static void pcandrv_step(void) {
+	static bool checked;
+	static bool missing;
+	static bool asked;
+	static uint32_t start_tick;
+	if (!checked) {
+		checked = true;
+		start_tick = uv_rtos_get_tick_count();
+		missing = pcandrv_missing();
+		if (missing) {
+			printf(PRINT_BOLDRED "The PEAK PCAN-USB driver is not installed: "
+					"uvcan cannot connect to the CAN bus." PRINT_RESET "\n"
+					PRINT_YELLOW "  Download it from %s" PRINT_RESET "\n",
+					PCANDRV_DOWNLOAD_URL);
+			fflush(stdout);
+		}
+		else {
+		}
+	}
+	else {
+	}
+
+	bool settled = !settingstab_account_is_connecting() &&
+			(mqtt_get_state() != MQTT_STATE_CONNECTING);
+	bool waited = (((uv_rtos_get_tick_count() - start_tick) *
+			UV_RTOS_TICK_PERIOD_MS) >= UPDATE_DIALOG_MAX_WAIT_MS);
+	if (missing && !asked && (settled || waited)) {
+		asked = true;
+		uv_uiacceptdialog_st dialog = { };
+		if (uv_uiacceptdialog_exec(&dialog,
+				"The PEAK PCAN-USB driver is not installed.\n\n"
+				"uvcan connects to the CAN bus through a PEAK PCAN-USB adapter, "
+				"and its driver has to be installed for that. Download the "
+				"driver setup for Windows from PEAK-System's web site, install "
+				"it and restart uvcan.",
+				"Open download page", "Close",
+				&uv_uistyles[0]) == UIACCEPTDIALOG_RET_YES) {
+			if (!pcandrv_open_download()) {
+				printf("Could not open the web browser. Download the driver "
+						"from %s\n", PCANDRV_DOWNLOAD_URL);
+				fflush(stdout);
+			}
+			else {
+			}
+		}
+		else {
+		}
 	}
 	else {
 	}
