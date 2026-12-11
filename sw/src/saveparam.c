@@ -127,8 +127,12 @@ static uv_errors_e param_add_obj(parser_writer_st *dest, db_obj_st *obj, char *i
 					LOG("Reading %s (0x%x) [%u/%u]...",
 							info_str, obj->obj.main_index, i + 1, arr_len);
 					uv_errors_e e = parser_writer_begin_object(&writer, NULL);
-					e |= parser_writer_add_string(&writer, "INFO",
-											 dbvalue_get_string(&child->name));
+					// arrays defined without "data" entries in the database
+					// have no children, i.e. no per-element names
+					if (child) {
+						e |= parser_writer_add_string(&writer, "INFO",
+												 dbvalue_get_string(&child->name));
+					}
 					e |= parser_writer_add_int(&writer, "SUBINDEX", i + 1);
 					if ((child &&
 							child->numsys == DB_OBJ_NUMSYS_HEX) ||
@@ -140,13 +144,16 @@ static uv_errors_e param_add_obj(parser_writer_st *dest, db_obj_st *obj, char *i
 						e |= parser_writer_add_int(&writer, "DATA", data);
 					}
 					e |= parser_writer_end_object(&writer);
-					child = child->next_sibling;
-					if (!child) {
-						break;
-					}
 					if (e != ERR_NONE) {
 						ERROR("Parameter '%s' too large to fit to buffer",
 							  info_str);
+					}
+					if (child) {
+						// stop after the last element the database defines
+						child = child->next_sibling;
+						if (!child) {
+							break;
+						}
 					}
 				}
 			}
