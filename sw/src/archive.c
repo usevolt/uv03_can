@@ -118,9 +118,12 @@ bool archive_remove_file(const char *archive, const char *dir,
 }
 
 
-#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)
+// nested: where __GLIBC_PREREQ is not defined (mingw) it cannot even be parsed
+#if defined(__GLIBC__)
+#if __GLIBC_PREREQ(2, 34)
 // unistd.h declares this only with _GNU_SOURCE
 extern pid_t _Fork(void);
+#endif
 #endif
 
 

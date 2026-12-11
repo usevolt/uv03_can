@@ -1,0 +1,72 @@
+diff -ru orig/lib/loop.c mosquitto-2.0.22/lib/loop.c
+--- a/lib/loop.c	2026-12-11 10:45:47.736160994 +0200
++++ b/lib/loop.c	2026-12-11 10:46:10.194507493 +0200
+@@ -132,7 +132,24 @@
+ #ifdef HAVE_PSELECT
+ 	fdcount = pselect(maxfd+1, &readfds, &writefds, NULL, &local_timeout, NULL);
+ #else
++#  ifdef WIN32
++	/* uvcan: Windows reports a failed non-blocking connect as an exception,
++	 * never as writable. Watch for it while a write waits, and hand it to the
++	 * write path, which reports the connect's error (see packet__write). */
++	{
++		fd_set exceptfds;
++		FD_ZERO(&exceptfds);
++		if(mosq->sock != INVALID_SOCKET && FD_ISSET(mosq->sock, &writefds)){
++			FD_SET(mosq->sock, &exceptfds);
++		}
++		fdcount = select(maxfd+1, &readfds, &writefds, &exceptfds, &local_timeout);
++		if(fdcount > 0 && mosq->sock != INVALID_SOCKET && FD_ISSET(mosq->sock, &exceptfds)){
++			FD_SET(mosq->sock, &writefds);
++		}
++	}
++#  else
+ 	fdcount = select(maxfd+1, &readfds, &writefds, NULL, &local_timeout);
++#  endif
+ #endif
+ 	if(fdcount == -1){
+ 		WINDOWS_SET_ERRNO();
+diff -ru orig/lib/packet_mosq.c mosquitto-2.0.22/lib/packet_mosq.c
+--- a/lib/packet_mosq.c	2026-12-11 10:45:47.734837425 +0200
++++ b/lib/packet_mosq.c	2026-12-11 10:46:10.194285648 +0200
+@@ -256,6 +256,40 @@
+ 		COMPAT_pthread_mutex_unlock(&mosq->current_out_packet_mutex);
+ 		return MOSQ_ERR_SUCCESS;
+ 	}
++#if defined(WIN32) && defined(WITH_TLS)
++	/* uvcan: the connect is non-blocking, and the TLS handshake is written
++	 * before it has finished. Where Linux answers that write with EAGAIN,
++	 * Windows answers it with WSAENOTCONN, which OpenSSL takes for a fatal
++	 * error, ending the connection with errno 0 ("No error"). Wait until the
++	 * socket is connected (writable) instead, and report a failed connect
++	 * (which Windows signals as an exception) with its own error. */
++	if(mosq->ssl && !SSL_is_init_finished(mosq->ssl)){
++		fd_set wfds, efds;
++		struct timeval tv = {0, 0};
++		int n;
++
++		FD_ZERO(&wfds);
++		FD_ZERO(&efds);
++		FD_SET(mosq->sock, &wfds);
++		FD_SET(mosq->sock, &efds);
++		n = select(0, NULL, &wfds, &efds, &tv);
++		if(n > 0 && FD_ISSET(mosq->sock, &efds)){
++			int err = 0;
++			int len = sizeof(err);
++			if(getsockopt(mosq->sock, SOL_SOCKET, SO_ERROR, (char *)&err, &len) != 0 || err == 0){
++				err = WSAECONNREFUSED;
++			}
++			errno = err;
++			WSASetLastError(err);
++			COMPAT_pthread_mutex_unlock(&mosq->current_out_packet_mutex);
++			return MOSQ_ERR_ERRNO;
++		}else if(n == 0){
++			mosq->want_write = true;
++			COMPAT_pthread_mutex_unlock(&mosq->current_out_packet_mutex);
++			return MOSQ_ERR_SUCCESS;
++		}
++	}
++#endif
+ 
+ 	while(mosq->current_out_packet){
+ 		packet = mosq->current_out_packet;

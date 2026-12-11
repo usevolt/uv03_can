@@ -35,6 +35,8 @@ tar xzf glew.tgz
 tar xzf freetype.tar.gz
 tar xzf openssl.tar.gz
 tar xzf mosquitto.tar.gz
+# libmosquitto cannot open a TLS connection on Windows as released: see the patch
+patch -s -p1 -d mosquitto-${MOSQ_VER} < ../mosquitto-win-tls-connect.patch
 
 TOOLCHAIN="$(pwd)/../mingw-toolchain.cmake"
 

@@ -30,6 +30,7 @@
 #include <stdint.h>
 #if CONFIG_TARGET_WIN
 #include <process.h>	// getpid()
+#include <windows.h>	// FormatMessageA()
 #else
 #include <unistd.h>		// getpid(), gethostname(), getentropy()
 #endif
@@ -338,6 +339,38 @@ static char conn_pass[CREDENTIALS_MAX];
 
 bool mqtt_is_supported(void) {
 	return true;
+}
+
+
+// The text of the errno value *e* into *buf*. libmosquitto leaves a socket
+// error in errno, and on Windows that is a WSA code, which the C library's
+// strerror() does not know.
+static const char *errno_str(int e, char *buf, size_t len) {
+	if (e == 0) {
+		snprintf(buf, len, "unknown error");
+	}
+#if CONFIG_TARGET_WIN
+	else if (e >= WSABASEERR) {
+		DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM |
+				FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD) e, 0, buf,
+				(DWORD) len, NULL);
+		// the message ends in ".\r\n"
+		while ((n > 0) && ((buf[n - 1] == '\n') || (buf[n - 1] == '\r') ||
+				(buf[n - 1] == '.') || (buf[n - 1] == ' '))) {
+			n--;
+		}
+		if (n == 0) {
+			snprintf(buf, len, "socket error %d", e);
+		}
+		else {
+			buf[n] = '\0';
+		}
+	}
+#endif
+	else {
+		snprintf(buf, len, "%s", strerror(e));
+	}
+	return buf;
 }
 
 
@@ -952,7 +985,17 @@ static void on_connect(struct mosquitto *m, void *obj, int rc) {
 static void on_disconnect(struct mosquitto *m, void *obj, int rc) {
 	(void) m;
 	(void) obj;
-	if (rc != 0) {
+	if ((rc != 0) && (state == MQTT_STATE_CONNECTING)) {
+		// the connection never came up: the broker could not be reached, or
+		// the TLS handshake with it failed
+		char e[160];
+		char msg[256];
+		snprintf(msg, sizeof(msg), "Could not reach the broker: %s",
+				(rc == MOSQ_ERR_ERRNO) ? errno_str(errno, e, sizeof(e)) :
+						mosquitto_strerror(rc));
+		mqtt_fail(msg);
+	}
+	else if (rc != 0) {
 		// unexpected drop (network lost, broker restarted, kicked out)
 		mqtt_fail("Connection to the broker was lost.");
 	}
@@ -1179,10 +1222,12 @@ static bool mqtt_connect_locked(const char *host, const char *username,
 				rc = mosquitto_connect_async(mosq, host_str, MQTT_PORT,
 						KEEPALIVE_S);
 				if (rc != MOSQ_ERR_SUCCESS) {
+					char e[160];
 					char msg[512];
 					snprintf(msg, sizeof(msg), "Could not reach %s: %s",
 							host_str, (rc == MOSQ_ERR_ERRNO) ?
-									strerror(errno) : mosquitto_strerror(rc));
+									errno_str(errno, e, sizeof(e)) :
+									mosquitto_strerror(rc));
 					mqtt_fail(msg);
 					mosquitto_destroy(mosq);
 					mosq = NULL;
