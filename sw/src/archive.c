@@ -118,9 +118,13 @@ bool archive_remove_file(const char *archive, const char *dir,
 }
 
 
-// nested: where __GLIBC_PREREQ is not defined (mingw) it cannot even be parsed
+// nested: where __GLIBC_PREREQ is not defined (mingw, emscripten) it cannot
+// even be parsed
+#define ARCHIVE_HAVE__FORK	0
 #if defined(__GLIBC__)
 #if __GLIBC_PREREQ(2, 34)
+#undef ARCHIVE_HAVE__FORK
+#define ARCHIVE_HAVE__FORK	1
 // unistd.h declares this only with _GNU_SOURCE
 extern pid_t _Fork(void);
 #endif
@@ -144,7 +148,7 @@ void archive_rmtree(const char *dir) {
 		// takes the malloc and stdio locks. _Fork() takes none, and it, execv()
 		// and waitpid() are all async-signal-safe. With no shell in between there
 		// is no quoting to get wrong either.
-#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)
+#if ARCHIVE_HAVE__FORK
 		pid_t pid = _Fork();
 #else
 		pid_t pid = fork();
