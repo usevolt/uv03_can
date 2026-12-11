@@ -80,6 +80,8 @@ typedef struct {
 	uint16_t height;
 	uint8_t advance[UV_UI_REMOTE_FONT_WIDTHS];
 	uint16_t retry;
+	// asked for at least once: the device draws with it
+	bool asked;
 } devfont_st;
 
 #define DEVFONT_COUNT		(2 * UI_MAX_FONT_COUNT)
@@ -630,9 +632,9 @@ static void draw_line(const devfont_st *df, bool mono, uint16_t px,
 
 
 /// @brief: Draws a string that may hold line breaks, by the device's rules:
-/// each line aligned on its own width, a drawn line advancing the baseline by
-/// the font's height, an empty one advancing nothing, and a vertically centred
-/// string lifted by half the height of all its lines.
+/// each line aligned on its own width, every '\n' advancing the baseline by
+/// the font's height (an empty line too, as on the FT81X), and a vertically
+/// centred string lifted by half the height of all its lines.
 static void draw_string(const devfont_st *df, bool mono, uint16_t px,
 		int16_t x, int16_t y, uint16_t align, const char *str, uint16_t len) {
 	uint16_t lines = 1;
@@ -646,12 +648,12 @@ static void draw_string(const devfont_st *df, bool mono, uint16_t px,
 	}
 	uint16_t start = 0;
 	for (uint16_t i = 0; i <= len; i++) {
-		if ((i == len) || (str[i] == '\n') || (str[i] == '\r')) {
+		if ((i == len) || (str[i] == '\n')) {
 			uint16_t line_len = (uint16_t) (i - start);
 			if (line_len > 0) {
 				draw_line(df, mono, px, x, y, align, &str[start], line_len);
-				y = (int16_t) (y + (int16_t) px);
 			}
+			y = (int16_t) (y + (int16_t) px);
 			start = (uint16_t) (i + 1);
 		}
 	}
@@ -823,6 +825,7 @@ static void render(const uint8_t *p, uint32_t len) {
 				if ((df != NULL) && !df->known && (df->retry == 0)) {
 					asset_request(UV_UI_REMOTE_ASSET_KIND_FONT, font_id);
 					df->retry = ASSET_RETRY_STEPS;
+					df->asked = true;
 				}
 				uint16_t px = 0;
 				if ((df != NULL) && df->have) {
@@ -1122,6 +1125,26 @@ void remoteui_win_set_link_age(uint32_t seconds) {
 /// fills in one quiet gap at a time.
 static void assets_fetch_idle(void) {
 	if (!rui.link_stale) {
+		// A font is asked for when a frame draws text with it, and again only
+		// when another frame does. The device remembers four requests, so the
+		// images of a new screen could push a font's out, and a screen that
+		// then stayed still never repeated it: its text stayed in this end's
+		// own font, wider than the device's. Fonts go first.
+		int16_t font = -1;
+		for (uint16_t i = 0; (i < DEVFONT_COUNT) && (font < 0); i++) {
+			const devfont_st *df = &rui.devfonts[i];
+			if (df->asked && !df->known && (df->retry == 0)) {
+				font = (int16_t) i;
+			}
+		}
+		if (font >= 0) {
+			uint8_t font_id = (uint8_t) ((font < UI_MAX_FONT_COUNT) ? font :
+					(0x80 | (font - UI_MAX_FONT_COUNT)));
+			asset_request(UV_UI_REMOTE_ASSET_KIND_FONT, font_id);
+			rui.devfonts[font].retry = ASSET_RETRY_STEPS;
+			rui.quiet_steps = 0;
+			return;
+		}
 		devbitmap_st *want = NULL;
 		for (devbitmap_st *b = rui.devbitmaps; (b != NULL) && (want == NULL);
 				b = b->next) {

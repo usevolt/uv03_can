@@ -294,6 +294,8 @@ typedef struct {
 	uint8_t advance[UV_UI_REMOTE_FONT_WIDTHS];
 	// steps until the request is made again, 0 when not waiting for an answer
 	uint16_t retry;
+	// asked for at least once: the device draws with it
+	bool asked;
 } devfont_st;
 
 // font_id is an index plus a mono flag in bit 7, so both tables fit here
@@ -878,10 +880,11 @@ static void fill_line(float x0, float y0, float x1, float y1, float width) {
 /// as they were, the lines ran together into one and its width was the sum of
 /// them all, so a centred block of text sat far off to one side.
 ///
-/// The rules are the device's, quirks included: each line is aligned
-/// horizontally on its own width, a drawn line advances the baseline by the
-/// font's height, an empty line advances nothing at all, and a vertically
-/// centred string is lifted by half the height of all its lines together.
+/// The rules are the device's (uv_ft81x.c): each line is aligned horizontally
+/// on its own width, every '\n' advances the baseline by the font's height -
+/// an empty line too, as lists use them for gaps - and a vertically centred
+/// string is lifted by half the height of all its lines together. The desktop
+/// HAL backends drop empty lines, but a mirrored device draws on an FT81X.
 static void draw_string(atlas_st *a, const devfont_st *df,
 		int16_t x, int16_t y, uint16_t align,
 		uint32_t color, const char *str, uint16_t len) {
@@ -903,15 +906,15 @@ static void draw_string(atlas_st *a, const devfont_st *df,
 
 	uint16_t start = 0;
 	for (uint16_t i = 0; i <= len; i++) {
-		if ((i == len) || (str[i] == '\n') || (str[i] == '\r')) {
+		if ((i == len) || (str[i] == '\n')) {
 			uint16_t line_len = (uint16_t) (i - start);
 			if (line_len > 0) {
 				draw_text(a, df, x, y, align, color, &str[start], line_len);
-				y = (int16_t) (y + line_h);
 			}
 			else {
-				// an empty line draws nothing and moves nothing
+				// an empty line draws nothing but still takes its height
 			}
+			y = (int16_t) (y + line_h);
 			start = (uint16_t) (i + 1);
 		}
 		else {
@@ -1066,6 +1069,7 @@ static void render(const uint8_t *p, uint32_t len) {
 					asset_req_callb(UV_UI_REMOTE_ASSET_KIND_FONT,
 							font_id, asset_req_user);
 					df->retry = DEVFONT_RETRY_STEPS;
+					df->asked = true;
 				}
 				else {
 				}
@@ -1650,6 +1654,26 @@ static void assets_fetch_idle(void) {
 		// nothing has been heard from the device for a while; asking it for
 		// pictures is not what will bring it back
 		return;
+	}
+	// A font is asked for when a frame draws text with it, and asked again
+	// only when another frame does. A request made while an image was on its
+	// way could go unanswered, and on a screen that then stays still no frame
+	// came to repeat it: the text stayed in this end's own font, wider than
+	// the device's, for as long as nothing on the screen changed. Fonts come
+	// first, as every string on the screen waits on them.
+	for (uint16_t i = 0; i < DEVFONT_COUNT; i++) {
+		devfont_st *df = &devfonts[i];
+		if (df->asked && !df->known && (df->retry == 0)) {
+			uint8_t font_id = (uint8_t) ((i < UI_MAX_FONT_COUNT) ? i :
+					(0x80u | (uint8_t) (i - UI_MAX_FONT_COUNT)));
+			asset_req_callb(UV_UI_REMOTE_ASSET_KIND_FONT, font_id,
+					asset_req_user);
+			df->retry = DEVFONT_RETRY_STEPS;
+			quiet_steps = 0;
+			return;
+		}
+		else {
+		}
 	}
 	for (devbitmap_st *b = devbitmaps; (b != NULL) && (want == NULL);
 			b = b->next) {
